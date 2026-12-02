@@ -1,0 +1,360 @@
+@scene(320, 20)
+@duration(10.0)
+//asysto
+
+// Harley-style 4-speed constant-mesh gearbox, millimetres.
+// Shafts run along X: mainshaft above, countershaft cluster 60 mm below,
+// shift fork rod and shift drum on top. The case splits on the plane x = 0.
+// Press play: over the ten-second loop the shift drum turns through 1st,
+// neutral, 2nd, 3rd and 4th and back down, its cam grooves push the forks,
+// and the forks slide the dog rings into each gear's face dogs.
+
+// ---------------------------------------------------------------- parameters
+gearModule = 2.5;
+pressureAngle = radians(20.0);
+toothBacklash = 0.1;
+
+// 0 = complete case, 1 = front of the case cut away to show the internals.
+@range(0, 1) sectionView = 1.00;
+
+mainAxis = [0.0, 0.0, 10.0];
+counterAxis = [0.0, 0.0, -50.0];
+drumAxis = [0.0, 0.0, 77.0];
+
+wall = 8.0;
+halfLength = 56.0;
+flangeWidth = 14.0;
+flangeThickness = 10.0;
+
+// --------------------------------------------------------------- helpers
+// A +Z-datum part (shaft, gear, bearing) laid along +X through axisPoint.
+alongX(body, axisPoint) {
+  return transform.translate(transform.rotateY(body, pi / 2.0), axisPoint);
+}
+
+// Stadium in the YZ plane: the master section the whole case is drawn from.
+stadiumYZ(zLow, zHigh, radius) {
+  return length([p.y, p.z - clamp(p.z, zLow, zHigh)]) - radius;
+}
+
+// Three face dogs on a +Z-datum part, between two planes.
+dogLugs(from, to, phase) {
+  lugs = remap(box([15.0, -4.0, from], [19.5, 4.0, to]), domain.patternPolarXY(3.0));
+  lugs.box = [[-20.0, -20.0, from], [20.0, 20.0, to]];
+  turned = transform.rotateZ(lugs, phase);
+  return turned;
+}
+
+// ------------------------------------------------- case: top-down skeleton
+gearChamber = stadiumYZ(-50.0, 10.0, 46.0);
+shifterChamber = stadiumYZ(10.0, 74.0, 20.0);
+caseProfile = unionRound(gearChamber, shifterChamber, 8.0);
+
+// The splitting plane: both halves and both flanges are built from it.
+splitFace = joint.planarFace(vector.zero, vector.dirX);
+
+bore6008 = bearing.housingDia(6008.0, tolerance.H7) / 2.0;
+bore6204 = bearing.housingDia(6204.0, tolerance.H7) / 2.0;
+bore6203 = bearing.housingDia(6203.0, tolerance.H7) / 2.0;
+seat6008 = bearing.seatDia(6008.0, tolerance.k5);
+seat6204 = bearing.seatDia(6204.0, tolerance.k5);
+seat6203 = bearing.seatDia(6203.0, tolerance.k5);
+
+// process: sand-cast aluminium, bores and split face machined.
+shellBlank = intersectRound(caseProfile - wall, abs(p.x) - (halfLength + wall), 6.0);
+// The flange: the master profile offset outward, as a slab on the split plane.
+flangeBlank = intersectSharp(caseProfile - (wall + flangeWidth), abs(p.x) - flangeThickness);
+bossMainLeft = cylinderCapped([-79.0, 0.0, 10.0], [-56.0, 0.0, 10.0], bore6008 + 8.0);
+bossCounterLeft = cylinderCapped([-74.0, 0.0, -50.0], [-56.0, 0.0, -50.0], bore6203 + 7.0);
+bossMainRight = cylinderCapped([56.0, 0.0, 10.0], [76.0, 0.0, 10.0], bore6204 + 7.5);
+bossCounterRight = cylinderCapped([56.0, 0.0, -50.0], [74.0, 0.0, -50.0], bore6203 + 7.0);
+drainBoss = cylinderCapped([30.0, 0.0, -107.0], [30.0, 0.0, -98.0], 12.0);
+caseCasting = unionRound([shellBlank, flangeBlank, bossMainLeft, bossCounterLeft, bossMainRight, bossCounterRight, drainBoss], 2.0);
+
+gearCavity = intersectSharp(caseProfile, abs(p.x) - halfLength);
+caseMachining = unionSharp([
+  gearCavity,
+  cylinderCapped([-71.0, 0.0, 10.0], [-50.0, 0.0, 10.0], bore6008),    // 6008 seat
+  cylinderCapped([-80.0, 0.0, 10.0], [-70.0, 0.0, 10.0], 28.0),        // seal bore
+  cylinderCapped([-68.0, 0.0, -50.0], [-50.0, 0.0, -50.0], bore6203),  // 6203 seat
+  cylinderCapped([-69.5, 0.0, -50.0], [-67.0, 0.0, -50.0], 16.0),      // shaft-end relief
+  cylinderCapped([50.0, 0.0, 10.0], [70.0, 0.0, 10.0], bore6204),      // 6204 seat
+  cylinderCapped([69.0, 0.0, 10.0], [71.5, 0.0, 10.0], 19.0),          // shaft-end relief
+  cylinderCapped([50.0, 0.0, -50.0], [68.0, 0.0, -50.0], bore6203),    // 6203 seat
+  cylinderCapped([67.0, 0.0, -50.0], [69.5, 0.0, -50.0], 16.0),        // shaft-end relief
+  cylinderCapped([-61.5, 0.0, 56.0], [61.5, 0.0, 56.0], 5.0),          // fork rod bores
+  cylinderCapped([-61.5, 0.0, 77.0], [70.0, 0.0, 77.0], 6.05),         // drum journals
+  cylinderCapped([-8.5, 61.0, -27.5], [8.5, 61.0, -27.5], 4.0),        // dowel holes
+  cylinderCapped([-8.5, -61.0, -27.5], [8.5, -61.0, -27.5], 4.0)
+]);
+caseMachined = differenceSharp(caseCasting, caseMachining);
+
+// Split the one casting into its two halves on the split face.
+leftBody = intersectSharp(caseMachined, joint.below(splitFace));
+rightBody = intersectSharp(caseMachined, joint.above(splitFace));
+
+// --------------------------------------------- flange joints (interfaces)
+// purchased: 12 x ISO 4762 M6 socket head cap screws, sized by the joint.
+// Heads seat on the left flange, threads hold in the right flange.
+seatX = -flangeThickness;
+bolt0 = joint.cylindrical([seatX, 0.0, -111.0], vector.dirX, 6.0, fastener.fitMedium);
+screw0, left0, right0 = joint.insert(bolt0, joint.socketHead, leftBody, rightBody, flangeThickness);
+bolt1 = joint.cylindrical([seatX, 43.134, -93.134], vector.dirX, 6.0, fastener.fitMedium);
+screw1, left1, right1 = joint.insert(bolt1, joint.socketHead, left0, right0, flangeThickness);
+bolt2 = joint.cylindrical([seatX, -43.134, -93.134], vector.dirX, 6.0, fastener.fitMedium);
+screw2, left2, right2 = joint.insert(bolt2, joint.socketHead, left1, right1, flangeThickness);
+bolt3 = joint.cylindrical([seatX, 61.0, -50.0], vector.dirX, 6.0, fastener.fitMedium);
+screw3, left3, right3 = joint.insert(bolt3, joint.socketHead, left2, right2, flangeThickness);
+bolt4 = joint.cylindrical([seatX, -61.0, -50.0], vector.dirX, 6.0, fastener.fitMedium);
+screw4, left4, right4 = joint.insert(bolt4, joint.socketHead, left3, right3, flangeThickness);
+bolt5 = joint.cylindrical([seatX, 61.0, -5.0], vector.dirX, 6.0, fastener.fitMedium);
+screw5, left5, right5 = joint.insert(bolt5, joint.socketHead, left4, right4, flangeThickness);
+bolt6 = joint.cylindrical([seatX, -61.0, -5.0], vector.dirX, 6.0, fastener.fitMedium);
+screw6, left6, right6 = joint.insert(bolt6, joint.socketHead, left5, right5, flangeThickness);
+bolt7 = joint.cylindrical([seatX, 52.828, 40.5], vector.dirX, 6.0, fastener.fitMedium);
+screw7, left7, right7 = joint.insert(bolt7, joint.socketHead, left6, right6, flangeThickness);
+bolt8 = joint.cylindrical([seatX, -52.828, 40.5], vector.dirX, 6.0, fastener.fitMedium);
+screw8, left8, right8 = joint.insert(bolt8, joint.socketHead, left7, right7, flangeThickness);
+bolt9 = joint.cylindrical([seatX, 30.311, 91.5], vector.dirX, 6.0, fastener.fitMedium);
+screw9, left9, right9 = joint.insert(bolt9, joint.socketHead, left8, right8, flangeThickness);
+bolt10 = joint.cylindrical([seatX, -30.311, 91.5], vector.dirX, 6.0, fastener.fitMedium);
+screw10, left10, right10 = joint.insert(bolt10, joint.socketHead, left9, right9, flangeThickness);
+bolt11 = joint.cylindrical([seatX, 0.0, 109.0], vector.dirX, 6.0, fastener.fitMedium);
+screw11, left11, right11 = joint.insert(bolt11, joint.socketHead, left10, right10, flangeThickness);
+
+// Drain: purchased ISO 4017 M12x12 hex screw with an ISO 7089 washer,
+// driven up into a tapped boss under the right half.
+drainWasherThickness = catalog.washerThickness(12.0);
+drainSeat = [30.0, 0.0, -107.0 - drainWasherThickness];
+rightDrilled = differenceSharp(right11, remap(fastener.tappedHole(12.0, 12.0), fastener.seatedAt(drainSeat, vector.dirZ)));
+drainPlug = remap(fastener.hexScrew(12.0, 12.0), fastener.seatedAt(drainSeat, vector.dirZ));
+drainWasher = transform.translate(fastener.washer(12.0), drainSeat);
+
+// ------------------------------------------------------------- mainshaft
+// process: turned and ground alloy steel. Clutch thread and spline on the
+// left end, 6-spline tracks for the two dog rings, 6204 seat on the right.
+mainShaftBody = shaft.body([
+  shaft.thread(14.0, 2.0, -146.0, -134.0, shaft.chamferEnd(1.0), shaft.planeEnd()),
+  shaft.spline(6.0, 16.0, 20.0, 4.0, -134.0, -110.0),
+  shaft.diameter(19.96, -110.0, -37.8),
+  shaft.spline(6.0, 21.0, 25.0, 5.0, -37.8, -18.2),
+  shaft.diameter(24.96, -18.2, -4.0),
+  shaft.diameter(32.0, -4.0, 2.0),
+  shaft.diameter(24.96, 2.0, 16.2),
+  shaft.spline(6.0, 21.0, 25.0, 5.0, 16.2, 35.8),
+  shaft.diameter(19.96, 35.8, 56.0),
+  shaft.diameter(seat6204, 56.0, 69.5)
+]);
+mainShaft = alongX(mainShaftBody, mainAxis);
+
+// Main drive gear (4th): 29T on a hollow sleeve that carries the final-drive
+// sprocket spline outside the case and runs in the 6008 bearing.
+driveGearBody = shaft.body([
+  shaft.spline(6.0, 28.0, 32.0, 7.0, -104.0, -82.0),
+  shaft.diameter(35.0, -82.0, -71.0),
+  shaft.diameter(seat6008, -71.0, -56.0),
+  shaft.diameter(46.0, -56.0, -52.0),
+  shaft.gear(29.0, gearModule, pressureAngle, 0.0, -52.0, -38.0, shaft.chamferEnd(0.6), shaft.chamferEnd(0.6), toothBacklash)
+], drill.thru(23.0), drill.thru(23.0));
+mainDriveGear = alongX(unionSharp(driveGearBody, dogLugs(-38.0, -35.5, 0.0)), mainAxis);
+
+// Free gears on the mainshaft, each with face dogs toward its dog ring.
+thirdGearBody = shaft.body([shaft.gear(26.0, gearModule, pressureAngle, 0.0, -18.0, -4.2, shaft.chamferEnd(0.6), shaft.chamferEnd(0.6), toothBacklash)], drill.thru(28.0), drill.thru(28.0));
+thirdGear = alongX(transform.rotateZ(unionSharp(thirdGearBody, dogLugs(-20.5, -18.0, 0.0)), pi / 26.0), mainAxis);
+
+secondGearBody = shaft.body([shaft.gear(22.0, gearModule, pressureAngle, 0.0, 2.2, 16.0, shaft.chamferEnd(0.6), shaft.chamferEnd(0.6), toothBacklash)], drill.thru(28.0), drill.thru(28.0));
+secondGear = alongX(transform.rotateZ(unionSharp(secondGearBody, dogLugs(16.0, 18.5, 0.0)), pi / 22.0), mainAxis);
+
+firstGearBody = shaft.body([shaft.gear(18.0, gearModule, pressureAngle, 0.0, 36.0, 50.0, shaft.chamferEnd(0.6), shaft.chamferEnd(0.6), toothBacklash)], drill.thru(23.0), drill.thru(23.0));
+firstGear = alongX(transform.rotateZ(unionSharp(firstGearBody, dogLugs(33.5, 36.0, 0.0)), pi / 18.0), mainAxis);
+
+// Sliding dog rings: splined to the mainshaft, fork groove round the middle,
+// face dogs both sides. Shown in neutral.
+dogRing(center) {
+  ringBody = shaft.body([
+    shaft.diameter(56.0, center - 4.0, center - 2.0),
+    shaft.diameter(52.0, center - 2.0, center + 2.0),
+    shaft.diameter(56.0, center + 2.0, center + 4.0)
+  ], [drill.thru(21.2), drill.spline(6.0, 25.2, 5.2)], [drill.thru(21.2), drill.spline(6.0, 25.2, 5.2)]);
+  ring = unionSharp(ringBody, dogLugs(center - 6.5, center - 4.0, pi / 3.0), dogLugs(center + 4.0, center + 6.5, pi / 3.0));
+  return ring;
+}
+// ------------------------------------------------------ the shift, in time
+// The drum dwells in each gear, then turns 60 degrees to the next: 1st,
+// neutral, 2nd, 3rd, 4th over the first half of the loop, and back down.
+shiftPeriod = 10.0;
+loopTime = mod(time, shiftPeriod);
+upDown = loopTime < shiftPeriod / 2.0 ? loopTime : shiftPeriod - loopTime;
+gearStep = upDown / (shiftPeriod / 2.0) * 4.0;
+stepFrac = fract(gearStep);
+stepEase = clamp((stepFrac - 0.6) / 0.4, 0.0, 1.0);
+drumStep = floor(gearStep) + stepEase * stepEase * (3.0 - 2.0 * stepEase);
+// The cam angle under the follower pins: -60 degrees is 1st, 0 neutral, then
+// 2nd, 3rd and 4th at 60, 120 and 180.
+camAngle = (drumStep - 1.0) * pi / 3.0;
+
+// Cam track: a groove round the drum that steps 3 mm either way over 60
+// degrees of drum rotation, flat (neutral) under the follower pin.
+camBump(angle) {
+  wrapped = atan(sin(angle), cos(angle));
+  u = clamp(wrapped / (pi / 3.0), -1.0, 1.0);
+  return 0.5 * (1.0 + cos(pi * u));
+}
+// How far a track moves its fork at the current cam angle.
+forkShift(plusAngle, minusAngle) {
+  return 3.0 * (camBump(camAngle - plusAngle) - camBump(camAngle - minusAngle));
+}
+highShift = forkShift(2.0 * pi / 3.0, pi);     // + is 3rd, - is 4th
+lowShift = forkShift(0.0 - pi / 3.0, pi / 3.0); // + is 1st, - is 2nd
+
+dogRingHigh = alongX(dogRing(-28.0 + highShift), mainAxis);   // 3rd / 4th
+dogRingLow = alongX(dogRing(26.0 + lowShift), mainAxis);      // 1st / 2nd
+
+// ------------------------------------------------------ countershaft cluster
+// One-piece cluster, 19 / 22 / 26 / 30 teeth, on two 6203 bearings.
+clusterBody = shaft.body([
+  shaft.diameter(seat6203, -67.5, -56.0),
+  shaft.diameter(22.0, -56.0, -52.0),
+  shaft.gear(19.0, gearModule, pressureAngle, 0.0, -52.0, -38.0, shaft.chamferEnd(0.6), shaft.chamferEnd(0.6), toothBacklash),
+  shaft.diameter(34.0, -38.0, -18.0),
+  shaft.gear(22.0, gearModule, pressureAngle, 0.0, -18.0, -4.0, shaft.chamferEnd(0.6), shaft.chamferEnd(0.6), toothBacklash),
+  shaft.diameter(34.0, -4.0, 2.0),
+  shaft.gear(26.0, gearModule, pressureAngle, 0.0, 2.0, 16.0, shaft.chamferEnd(0.6), shaft.chamferEnd(0.6), toothBacklash),
+  shaft.diameter(34.0, 16.0, 36.0),
+  shaft.gear(30.0, gearModule, pressureAngle, 0.0, 36.0, 50.0, shaft.chamferEnd(0.6), shaft.chamferEnd(0.6), toothBacklash),
+  shaft.diameter(22.0, 50.0, 56.0),
+  shaft.diameter(seat6203, 56.0, 67.5)
+]);
+counterCluster = alongX(clusterBody, counterAxis);
+
+// ----------------------------------------------- bushes, bearings, seal
+firstGearSpacer = alongX(shaft.body([shaft.diameter(26.0, 50.2, 55.9)], drill.thru(20.2), drill.thru(20.2)), mainAxis);
+
+// purchased: ISO 4379 plain bronze bushes under the sleeve gear and free gears.
+bushings = alongX(unionSharp([
+  bearing.bushing(20.0, 1.0, 20.0, -104.0),
+  bearing.bushing(20.0, 1.0, 20.0, -58.0),
+  bearing.bushing(25.0, 1.0, 13.8, -18.0),
+  bearing.bushing(25.0, 1.0, 13.8, 2.2),
+  bearing.bushing(20.0, 1.0, 14.0, 36.0)
+]), mainAxis);
+
+// purchased: deep-groove ball bearings 6008, 6204 and 2 x 6203.
+bearingMainLeft = alongX(bearing.deepGroove(6008.0, -71.0), mainAxis);
+bearingMainRight = alongX(bearing.deepGroove(6204.0, 56.0), mainAxis);
+bearingCounterLeft = alongX(bearing.deepGroove(6203.0, -68.0), counterAxis);
+bearingCounterRight = alongX(bearing.deepGroove(6203.0, 56.0), counterAxis);
+bearings = unionSharp([bearingMainLeft, bearingMainRight, bearingCounterLeft, bearingCounterRight]);
+
+// purchased: 35 x 56 x 6 lip seal on the main drive gear sleeve.
+mainSeal = alongX(shaft.body([shaft.diameter(56.0, -78.5, -72.5)], drill.thru(35.0), drill.thru(35.0)), mainAxis);
+
+// --------------------------------------------------------- shift mechanism
+// Fork: a pad riding in the dog ring groove, a hub on the fork rod and a
+// follower pin up into the drum's cam track.
+shiftFork(ringX) {
+  padDisc = differenceSharp(cylinderCapped([ringX - 1.8, 0.0, 10.0], [ringX + 1.8, 0.0, 10.0], 35.0), cylinderX([0.0, 0.0, 10.0], 26.5));
+  pad = intersectSharp(padDisc, plane([0.0, 0.0, 22.0], [0.0, 0.0, -1.0]));
+  neck = box([ringX - 3.0, -7.0, 39.0], [ringX + 3.0, 7.0, 50.0]);
+  hub = cylinderCapped([ringX - 6.0, 0.0, 56.0], [ringX + 6.0, 0.0, 56.0], 7.5);
+  pin = cylinderCapped([ringX, 0.0, 60.0], [ringX, 0.0, 67.0], 3.0);
+  fork = differenceSharp(unionSharp([pad, neck, hub, pin]), cylinderX([0.0, 0.0, 56.0], 5.02));
+  return fork;
+}
+forkHigh = shiftFork(-28.0 + highShift);
+forkLow = shiftFork(26.0 + lowShift);
+forkRod = cylinderCapped([-61.0, 0.0, 56.0], [61.0, 0.0, 56.0], 5.0);
+
+camTrack(trackX, plusAngle, minusAngle) {
+  theta = atan(p.y, 77.0 - p.z);
+  shift = 3.0 * (camBump(theta - plusAngle) - camBump(theta - minusAngle));
+  radial = length([p.y, p.z - 77.0]);
+  return max((abs(p.x - trackX - shift) - 3.2) * 0.7, 9.0 - radial);
+}
+drumBlank = alongX(shaft.body([
+  shaft.diameter(12.0, -61.0, -55.6),
+  shaft.diameter(26.0, -55.6, 55.6),
+  shaft.diameter(12.0, 55.6, 70.0),
+  shaft.hex(10.0, 70.0, 82.0)
+]), drumAxis);
+drumCut = differenceSharp(drumBlank, unionSharp(camTrack(-28.0, 2.0 * pi / 3.0, pi), camTrack(26.0, -pi / 3.0, pi / 3.0)));
+// Turned so the cam angle camAngle sits under the follower pins.
+shiftDrum = transform.rotate(drumCut, drumAxis, vector.dirX, 0.0 - camAngle);
+
+// ------------------------------------------------------- hardware groups
+// purchased: 2 x ISO 2338 dowel 8 x 16 locating the halves on the split.
+dowelPins = unionSharp(alongX(fastener.dowel(8.0, 16.0), [0.0, 61.0, -27.5]), alongX(fastener.dowel(8.0, 16.0), [0.0, -61.0, -27.5]));
+flangeScrewSet = unionSharp([screw0, screw1, screw2, screw3, screw4, screw5, screw6, screw7, screw8, screw9, screw10, screw11]);
+
+// ------------------------------------------------------- section view
+cutY = mix(-80.0, 0.0, sectionView);
+viewCut = cutY - p.y;
+
+caseLeft = intersectSharp(left11, viewCut);
+caseLeft.box = [[-80.0, -69.0, -119.0], [0.0, 69.0, 117.0]];
+caseRight = intersectSharp(rightDrilled, viewCut);
+caseRight.box = [[0.0, -69.0, -119.0], [77.0, 69.0, 117.0]];
+flangeScrews = intersectSharp(flangeScrewSet, viewCut);
+dowels = intersectSharp(dowelPins, viewCut);
+
+// --------------------------------------------------------------- materials
+// Plain substances only: no cast or plated finishes, which cost far more to draw.
+alMat, alColor = metal.aluminum();
+steelMat, steelColor = metal.steel();
+stainlessMat, stainlessColor = metal.stainless();
+bronzeMat, bronzeColor = alloy.bronze();
+copperMat, copperColor = metal.copper();
+
+caseLeft.material = alMat;
+caseLeft.color = alColor;
+caseRight.material = alMat;
+caseRight.color = alColor;
+
+flangeScrews.material = steelMat;
+flangeScrews.color = steelColor;
+drainPlug.material = steelMat;
+drainPlug.color = steelColor;
+drainWasher.material = copperMat;
+drainWasher.color = copperColor;
+dowels.material = steelMat;
+dowels.color = steelColor;
+
+mainShaft.material = steelMat;
+mainShaft.color = steelColor;
+mainDriveGear.material = steelMat;
+mainDriveGear.color = steelColor;
+thirdGear.material = steelMat;
+thirdGear.color = steelColor;
+secondGear.material = steelMat;
+secondGear.color = steelColor;
+firstGear.material = steelMat;
+firstGear.color = steelColor;
+dogRingHigh.material = steelMat;
+dogRingHigh.color = color.darken(steelColor, 0.15);
+dogRingLow.material = steelMat;
+dogRingLow.color = color.darken(steelColor, 0.15);
+counterCluster.material = steelMat;
+counterCluster.color = steelColor;
+firstGearSpacer.material = steelMat;
+firstGearSpacer.color = steelColor;
+
+bushings.material = bronzeMat;
+bushings.color = bronzeColor;
+bearings.material = stainlessMat;
+bearings.color = stainlessColor;
+mainSeal.material = material.rubber;
+mainSeal.color = [0.08, 0.08, 0.08];
+
+forkHigh.material = bronzeMat;
+forkHigh.color = bronzeColor;
+forkLow.material = bronzeMat;
+forkLow.color = bronzeColor;
+forkRod.material = stainlessMat;
+forkRod.color = stainlessColor;
+shiftDrum.material = steelMat;
+shiftDrum.color = color.darken(steelColor, 0.25);
+
+return caseLeft, caseRight, flangeScrews, dowels, drainPlug, drainWasher,
+  mainShaft, mainDriveGear, thirdGear, secondGear, firstGear,
+  dogRingHigh, dogRingLow, counterCluster, firstGearSpacer,
+  bushings, bearings, mainSeal, forkHigh, forkLow, forkRod, shiftDrum;

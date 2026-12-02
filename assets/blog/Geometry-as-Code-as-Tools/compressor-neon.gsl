@@ -1,0 +1,606 @@
+
+@scene(420, 20)
+
+// A REALISTIC SINGLE-CYLINDER BELT-DRIVEN AIR COMPRESSOR
+// 48 mm bore, 64 mm stroke, built with shaft, bearing, fastener, drill and physical finishes.
+// `flywheelRadius` adjusts the cast-iron fan-bladed pulley diameter (clears baseTop below 62 mm).
+
+// ── Dimensions ──
+axisZ = -75.0;                       // crank axis height so the pump sits centred in view
+crankThrow = 32.0;                   // 64 mm stroke
+rodLength = 96.0;
+pistonRadius = 24.0;                 // 48 mm bore
+boreRadius = 24.03;                  // 0.03 mm radial running clearance
+linerBottom = 54.0;
+@range(45, 75) flywheelRadius = 56.0;
+filterRadius = 21.0;
+
+h = p.z - axisZ;                     // height above crank axis
+axial = length([p.x, p.y]);          // distance from cylinder axis
+aboutCrank = length([p.x, h]);       // distance from crank axis
+
+// ── Motion: crank turns once every 4 seconds ──
+theta = 2.0 * pi * time / 4.0 + pi / 6.0;
+crankPin = [crankThrow * sin(theta), 0.0, axisZ + crankThrow * cos(theta)];
+rodDz = sqrt(rodLength * rodLength - crankPin.x * crankPin.x);
+wristH = crankThrow * cos(theta) + rodDz;
+wristPin = [0.0, 0.0, axisZ + wristH];
+rodAngle = atan(-crankPin.x, rodDz);
+
+// Helper: place a +Z shaft-frame solid onto the rotating crank axis (shaft +Z -> compressor +Y).
+placeOnCrank(localSolid) {
+  spun = transform.rotateZ(localSolid, theta - pi / 2.0);
+  laid = transform.rotateX(spun, -pi / 2.0);
+  return transform.translate(laid, [0.0, 0.0, axisZ]);
+}
+
+// ── Crankshaft (built with shaft.body) ──
+// ISO 6204 main journals (dia 20, shoulders dia 27 with 0.8 mm fillet), forged crank webs,
+// 18 mm eccentric crankpin, tapered flywheel seat (18 -> 15 mm), and M12x1.75 snout thread.
+crankLocal = shaft.body([
+  shaft.taper(18.0, 20.0, -50.0, -49.0),
+  shaft.diameter(20.0, -49.0, -34.0),
+  shaft.fillet(0.8),
+  shaft.diameter(27.0, -34.0, -25.0),
+  shaft.web(24.0, 16.0, crankThrow, 0.0, -25.0, -13.0),
+  shaft.eccentric(18.0, crankThrow, 0.0, -13.0, 13.0),
+  shaft.web(24.0, 16.0, crankThrow, 0.0, 13.0, 25.0),
+  shaft.diameter(27.0, 25.0, 34.0),
+  shaft.fillet(0.8),
+  shaft.diameter(20.0, 34.0, 56.0),
+  shaft.chamfer(1.0),
+  shaft.diameter(18.0, 56.0, 60.0),
+  shaft.taper(18.0, 15.0, 60.0, 82.0),
+  shaft.thread(12.0, 1.75, 82.0, 96.0, shaft.planeEnd(), shaft.chamferEnd(1.2)),
+]);
+crank = placeOnCrank(crankLocal);
+
+// ── Main Ball Bearings (ISO 6204 deep-groove, 20x47x14 mm) ──
+bearingsLocal = unionSharp(
+  bearing.deepGroove(6204.0, -48.0),
+  bearing.deepGroove(6204.0, 34.0),
+);
+bearings = transform.translate(transform.rotateX(bearingsLocal, -pi / 2.0), [0.0, 0.0, axisZ]);
+
+// ── Piston, Rings & Wrist Pin ──
+ringOffsets = [17.5, 13.5, 9.5];
+pistonCore = cylinderCapped(
+  [0.0, 0.0, axisZ + wristH - 18.0],
+  [0.0, 0.0, axisZ + wristH + 22.0],
+  pistonRadius,
+  intersectChamfer(1.0),
+);
+pistonDish = cylinderCapped(
+  [0.0, 0.0, axisZ + wristH + 20.5],
+  [0.0, 0.0, axisZ + wristH + 24.0],
+  17.0,
+  intersectRound(1.0),
+);
+pistonHollow = cylinderCapped(
+  [0.0, 0.0, axisZ + wristH - 20.0],
+  [0.0, 0.0, axisZ + wristH + 12.0],
+  19.5,
+);
+wristBore = cylinderY([0.0, 0.0, axisZ + wristH], 6.55);
+ringGrooves = unionSharp(map((dz) {
+  return max((pistonRadius - 2.4) - axial, abs(h - (wristH + dz)) - 0.9);
+}, ringOffsets));
+piston = differenceSharp(
+  pistonCore,
+  unionSharp([pistonDish, pistonHollow, wristBore, ringGrooves]),
+);
+
+pistonRings = unionSharp(map((dz) {
+  return max(axial - 24.01, 22.0 - axial, abs(h - (wristH + dz)) - 0.75);
+}, ringOffsets));
+wristPinBody = transform.translate(
+  transform.rotateX(fastener.dowel(13.0, 44.0), pi / 2.0),
+  wristPin,
+);
+
+// ── Forged I-Beam Connecting Rod, Split Big-End Cap & Oil Dipper ──
+rodBigEnd = cylinderCapped([0.0, -9.0, 0.0], [0.0, 9.0, 0.0], 15.0, intersectChamfer(1.0));
+rodEars = boxCentered([0.0, 0.0, -1.0], [38.0, 14.0, 22.0], intersectRound(2.5));
+rodDipper = coneCapped([0.0, 0.0, -11.0], [0.0, 0.0, -20.0], 3.5, 2.0);
+rodSmallEnd = cylinderCapped([0.0, -8.0, rodLength], [0.0, 8.0, rodLength], 11.0, intersectChamfer(1.0));
+rodLeftFlange = intersectSharp(
+  coneRounded([-7.5, 0.0, 12.0], [-4.5, 0.0, rodLength - 8.0], 3.8, 2.8),
+  abs(p.y) - 5.5,
+);
+rodRightFlange = intersectSharp(
+  coneRounded([7.5, 0.0, 12.0], [4.5, 0.0, rodLength - 8.0], 3.8, 2.8),
+  abs(p.y) - 5.5,
+);
+rodWebProfile = profileXY([
+  [-7.5, 12.0], [7.5, 12.0], [4.5, rodLength - 8.0], [-4.5, rodLength - 8.0],
+]);
+rodWeb = transform.rotateX(extrude(rodWebProfile, -2.2, 2.2), pi / 2.0);
+rodSolid = unionRound(
+  unionSharp([rodBigEnd, rodEars, rodDipper, rodSmallEnd]),
+  unionSharp([rodLeftFlange, rodRightFlange, rodWeb]),
+  2.0,
+);
+rodPinBore = cylinderY(vector.zero, 9.03);
+rodWristBore = cylinderY([0.0, 0.0, rodLength], 6.53);
+rodLocal = differenceSharp(rodSolid, unionSharp(rodPinBore, rodWristBore));
+rod = transform.translate(transform.rotateY(rodLocal, rodAngle), crankPin);
+
+// Two M4x22 cap screws clamping the connecting rod big-end cap.
+rodBoltBase = transform.rotateX(fastener.shcs(4.0, 22.0), pi);
+rodBoltsLocal = unionSharp(
+  transform.translate(rodBoltBase, [15.0, 0.0, -12.0]),
+  transform.translate(rodBoltBase, [-15.0, 0.0, -12.0]),
+);
+rodBolts = transform.translate(transform.rotateY(rodBoltsLocal, rodAngle), crankPin);
+
+// ── Cast-Iron Liner, Finned Cylinder Barrel, Valve Plate & Finned Head ──
+liner = max(axial - 30.0, boreRadius - axial, linerBottom - h, h - 152.0);
+
+finHeights = [60.0, 69.5, 79.0, 88.5, 98.0, 107.5, 117.0, 126.5, 136.0];
+fins = unionSharp(map((fh) {
+  return cylinderCapped(
+    [0.0, 0.0, axisZ + fh - 1.4],
+    [0.0, 0.0, axisZ + fh + 1.4],
+    49.0,
+    intersectChamfer(0.6),
+  );
+}, finHeights));
+barrelCore = cylinderCapped([0.0, 0.0, axisZ + 44.0], [0.0, 0.0, axisZ + 152.0], 35.0);
+barrelFlange = boxCentered([0.0, 0.0, axisZ + 48.5], [96.0, 96.0, 9.0], intersectRound(8.0));
+barrelTop = boxCentered([0.0, 0.0, axisZ + 146.0], [88.0, 88.0, 12.0], intersectRound(6.0));
+barrelOuter = unionRound(unionSharp([barrelCore, barrelFlange, barrelTop]), fins, 1.0);
+barrel = differenceSharp(barrelOuter, cylinderZ(vector.zero, 30.0));
+
+// Machined steel valve plate sandwiched between barrel and head.
+valvePlate = boxCentered([0.0, 0.0, axisZ + 155.0], [88.0, 88.0, 6.0], intersectRound(6.0));
+
+// Finned die-cast aluminum cylinder head.
+headTop = axisZ + 184.0;
+corners4 = [[1.0, 1.0, 0.0], [1.0, -1.0, 0.0], [-1.0, 1.0, 0.0], [-1.0, -1.0, 0.0]];
+headCore = boxCentered([0.0, 0.0, axisZ + 170.0], [72.0, 72.0, 24.0], intersectRound(4.0));
+headFlange = boxCentered([0.0, 0.0, axisZ + 161.0], [88.0, 88.0, 6.0], intersectRound(6.0));
+headBosses = unionSharp(map((s) {
+  return cylinderCapped(
+    [s.x * 31.0, s.y * 31.0, axisZ + 158.0],
+    [s.x * 31.0, s.y * 31.0, headTop],
+    9.5,
+    intersectChamfer(1.0),
+  );
+}, corners4));
+headSideFinZs = [166.0, 171.5, 177.0, 182.5];
+headSideFins = unionSharp(map((fz) {
+  return boxCentered([0.0, 0.0, axisZ + fz], [88.0, 88.0, 2.4], intersectRound(6.0));
+}, headSideFinZs));
+headTopRibYs = [-34.0, -27.0, 27.0, 34.0];
+headTopRibs = unionSharp(map((ry) {
+  return boxCentered([0.0, ry, axisZ + 186.5], [46.0, 2.4, 9.0], intersectRound(0.8));
+}, headTopRibYs));
+head = unionSharp([headCore, headFlange, headBosses, headSideFins, headTopRibs]);
+
+// ── Intake Filter Silencer (with Intake Louvers & Pleated Paper Element) ──
+filterBase = cylinderCapped([0.0, 0.0, 8.0], [0.0, 0.0, 12.0], filterRadius, intersectChamfer(1.0));
+filterCan = cylinderCapped([0.0, 0.0, 11.0], [0.0, 0.0, 42.0], filterRadius, intersectRound(2.5));
+filterTopCap = cylinderCapped([0.0, 0.0, 41.0], [0.0, 0.0, 48.0], 7.0, intersectChamfer(1.2));
+filterSlots = remap(
+  boxCentered([filterRadius, 0.0, 19.0], [8.0, 2.4, 9.0], intersectRound(0.8)),
+  map.patternPolarXY(12),
+);
+filterSlots.box = [[-26.0, -26.0, 12.0], [26.0, 26.0, 26.0]];
+filterHousingLocal = differenceSharp(
+  unionSharp([filterBase, filterCan, filterTopCap]),
+  filterSlots,
+);
+filterHousing = transform.translate(filterHousingLocal, [-16.0, 0.0, headTop]);
+
+filterPleats = remap(
+  boxCentered([17.8, 0.0, 25.0], [3.0, 1.0, 28.0]),
+  map.patternPolarXY(24),
+);
+filterPleats.box = [[-20.0, -20.0, 10.0], [20.0, 20.0, 40.0]];
+filterElementLocal = differenceSharp(
+  cylinderCapped([0.0, 0.0, 12.0], [0.0, 0.0, 39.0], 17.5),
+  filterPleats,
+);
+filterElement = transform.translate(filterElementLocal, [-16.0, 0.0, headTop]);
+
+// ── Brass Fittings, Safety Relief Valve & Finned Copper Discharge Tube ──
+intakeNipple = transform.translate(
+  max(drill.hexXY(18.0), -p.z, p.z - 8.5),
+  [-16.0, 0.0, headTop],
+);
+intakeNipple.box = [[-28.0, -12.0, headTop - 1.0], [-4.0, 12.0, headTop + 9.5]];
+
+dischargeBoss = transform.translate(
+  max(drill.hexXY(19.0), -p.z, p.z - 14.0),
+  [22.0, 0.0, headTop],
+);
+dischargeBoss.box = [[10.0, -12.0, headTop - 1.0], [34.0, 12.0, headTop + 15.0]];
+dischargeBlock = boxCentered([22.0, 0.0, headTop + 22.0], [18.0, 18.0, 18.0], intersectRound(3.0));
+dischargeNut = transform.translate(
+  transform.rotateY(max(drill.hexXY(21.0), -p.z, p.z - 9.0), pi / 2.0),
+  [31.0, 0.0, headTop + 22.0],
+);
+dischargeNut.box = [[30.0, -13.0, headTop + 9.0], [41.0, 13.0, headTop + 35.0]];
+
+// Brass safety pressure-relief valve on top of the discharge manifold.
+reliefValveLocal = shaft.body([
+  shaft.hex(14.0, 0.0, 7.0),
+  shaft.diameter(10.0, 7.0, 15.0),
+  shaft.diameter(13.0, 15.0, 20.0),
+  shaft.taper(13.0, 6.0, 20.0, 23.0),
+]);
+reliefValve = transform.translate(reliefValveLocal, [22.0, 0.0, headTop + 31.0]);
+reliefRing = transform.translate(
+  transform.rotateX(torus(6.0, 1.1), pi / 2.0),
+  [22.0, 0.0, headTop + 59.0],
+);
+
+// Curved copper discharge line with 10 cooling fins and brass outlet union.
+tubeHoriz = cylinderRounded([39.0, 0.0, headTop + 22.0], [62.0, 0.0, headTop + 22.0], 6.0);
+tubeBendTorus = transform.translate(
+  transform.rotateX(torus(18.0, 6.0), pi / 2.0),
+  [62.0, 0.0, headTop + 4.0],
+);
+tubeBend = intersectSharp(tubeBendTorus, 62.0 - p.x, (headTop + 4.0) - p.z);
+tubeVert = cylinderRounded([80.0, 0.0, headTop + 4.0], [80.0, 0.0, axisZ + 30.0], 6.0);
+tubeFinZs = [48.0, 57.0, 66.0, 75.0, 84.0, 93.0, 102.0, 111.0, 120.0, 129.0];
+tubeFins = unionSharp(map((fz) {
+  return cylinderCapped(
+    [80.0, 0.0, axisZ + fz - 0.8],
+    [80.0, 0.0, axisZ + fz + 0.8],
+    13.0,
+    intersectChamfer(0.3),
+  );
+}, tubeFinZs));
+copperTube = unionSharp([tubeHoriz, tubeBend, tubeVert, tubeFins]);
+
+outletFittingLocal = shaft.body([
+  shaft.thread(16.0, 2.0, 0.0, 10.0, shaft.chamferEnd(1.0), shaft.planeEnd()),
+  shaft.hex(22.0, 10.0, 20.0),
+  shaft.diameter(16.0, 20.0, 26.0),
+]);
+outletFitting = transform.translate(outletFittingLocal, [80.0, 0.0, axisZ + 8.0]);
+
+// ── Crankcase, Bolted Bearing Covers, Sight Glass, Drain Plug & Breather ──
+caseOuter = boxCentered([0.0, 0.0, axisZ - 9.0], [128.0, 88.0, 106.0], intersectRound(6.0));
+caseFeet = boxCentered([0.0, 0.0, axisZ - 56.0], [168.0, 82.0, 12.0], intersectChamfer(2.0));
+bearingBosses = cylinderCapped([0.0, -48.0, axisZ], [0.0, 48.0, axisZ], 33.0, intersectChamfer(2.0));
+
+caseRibZs = [-4.0, 8.0, 20.0];
+caseRibsLeft = unionSharp(map((rz) {
+  return boxCentered([-64.5, 0.0, axisZ + rz], [4.0, 68.0, 3.0], intersectRound(0.8));
+}, caseRibZs));
+caseRibsRight = unionSharp(map((rz) {
+  return boxCentered([64.5, 10.0, axisZ + rz], [4.0, 46.0, 3.0], intersectRound(0.8));
+}, caseRibZs));
+
+sightBoss = cylinderCapped([-60.0, 0.0, axisZ - 34.0], [-67.0, 0.0, axisZ - 34.0], 15.0, intersectChamfer(1.5));
+drainBoss = cylinderCapped([-60.0, 0.0, axisZ - 52.0], [-66.0, 0.0, axisZ - 52.0], 11.0, intersectChamfer(1.0));
+breatherBoss = cylinderCapped([56.0, -28.0, axisZ + 6.0], [66.0, -28.0, axisZ + 12.0], 12.0, intersectChamfer(1.5));
+
+caseCavity = boxCentered([0.0, 0.0, axisZ - 8.0], [112.0, 68.0, 92.0], intersectRound(5.0));
+deckHole = cylinderCapped([0.0, 0.0, axisZ + 25.0], [0.0, 0.0, axisZ + 50.0], 30.2);
+bearingBore = cylinderCapped([0.0, -50.0, axisZ], [0.0, 50.0, axisZ], 23.52);
+sightHole = cylinderCapped([-55.0, 0.0, axisZ - 34.0], [-70.0, 0.0, axisZ - 34.0], 8.6);
+drainHole = cylinderCapped([-55.0, 0.0, axisZ - 52.0], [-68.0, 0.0, axisZ - 52.0], 5.5);
+breatherHole = cylinderCapped([52.0, -28.0, axisZ + 4.0], [70.0, -28.0, axisZ + 14.0], 7.5);
+
+crankcase = differenceSharp(
+  unionSharp([
+    caseOuter, caseFeet, bearingBosses,
+    caseRibsLeft, caseRibsRight,
+    sightBoss, drainBoss, breatherBoss,
+  ]),
+  unionSharp([caseCavity, deckHole, bearingBore, sightHole, drainHole, breatherHole]),
+);
+
+// Bolted front (oil-seal) and rear (closed dome) bearing retainer covers.
+frontCoverFlange = cylinderCapped([0.0, 48.0, axisZ], [0.0, 53.0, axisZ], 33.0, intersectChamfer(1.5));
+frontSealBoss = cylinderCapped([0.0, 52.0, axisZ], [0.0, 56.0, axisZ], 16.0, intersectChamfer(1.0));
+frontCover = differenceSharp(
+  unionSharp(frontCoverFlange, frontSealBoss),
+  cylinderCapped([0.0, 46.0, axisZ], [0.0, 58.0, axisZ], 10.3),
+);
+rearCoverFlange = cylinderCapped([0.0, -53.0, axisZ], [0.0, -48.0, axisZ], 33.0, intersectChamfer(1.5));
+rearCoverDome = cylinderCapped([0.0, -56.0, axisZ], [0.0, -52.0, axisZ], 22.0, intersectRound(3.0));
+rearCover = unionSharp(rearCoverFlange, rearCoverDome);
+bearingCovers = unionSharp(frontCover, rearCover);
+
+// Brass oil sight-glass bezel, clear lens, amber oil level, and M12 hex drain plug.
+sightBezelOuter = transform.translate(
+  transform.rotateY(max(drill.hexXY(24.0), -p.z, p.z - 6.0), -pi / 2.0),
+  [-66.5, 0.0, axisZ - 34.0],
+);
+sightBezelOuter.box = [[-73.5, -14.0, axisZ - 48.0], [-65.5, 14.0, axisZ - 20.0]];
+sightBezel = differenceSharp(
+  sightBezelOuter,
+  cylinderCapped([-64.0, 0.0, axisZ - 34.0], [-75.0, 0.0, axisZ - 34.0], 8.5),
+);
+sightGlass = cylinderCapped([-71.5, 0.0, axisZ - 34.0], [-69.5, 0.0, axisZ - 34.0], 8.45);
+sightOil = intersectSharp(
+  cylinderCapped([-69.5, 0.0, axisZ - 34.0], [-66.5, 0.0, axisZ - 34.0], 8.3),
+  p.z - (axisZ - 33.5),
+);
+
+drainPlugLocal = shaft.body([
+  shaft.thread(12.0, 1.75, 0.0, 8.0),
+  shaft.diameter(18.0, 8.0, 10.0),
+  shaft.hex(17.0, 10.0, 17.0),
+]);
+drainPlug = transform.translate(
+  transform.rotateY(drainPlugLocal, -pi / 2.0),
+  [-58.0, 0.0, axisZ - 52.0],
+);
+
+brassFittings = unionSharp([
+  intakeNipple, dischargeBoss, dischargeBlock, dischargeNut,
+  reliefValve, outletFitting, sightBezel, drainPlug,
+]);
+
+// Crankcase breather / oil-fill cap (built with shaft.body + fluted grip).
+breatherBody = shaft.body([
+  shaft.thread(16.0, 2.0, 0.0, 10.0),
+  shaft.diameter(22.0, 10.0, 13.0),
+  shaft.taper(22.0, 20.0, 13.0, 15.0),
+  shaft.diameter(20.0, 15.0, 24.0),
+]);
+breatherFlutes = remap(
+  cylinderCapped([10.3, 0.0, 15.5], [10.3, 0.0, 24.5], 0.9),
+  map.patternPolarXY(16),
+);
+breatherFlutes.box = [[-12.0, -12.0, 15.0], [12.0, 12.0, 25.0]];
+breatherCapLocal = differenceSharp(breatherBody, breatherFlutes);
+breatherCap = transform.translate(
+  transform.rotateY(breatherCapLocal, radians(60.0)),
+  [58.0, -28.0, axisZ + 7.5],
+);
+
+// ── Cast-Iron 6-Blade Fan-Spoked Flywheel Pulley (built in shaft frame) ──
+rXY = length([p.x, p.y]);
+fwRim = intersectChamfer(rXY - flywheelRadius, abs(p.z - 70.0) - 12.0, 1.5);
+fwRimInner = (flywheelRadius - 11.0) - rXY;
+fwGroove = max(
+  (flywheelRadius - 8.5) - rXY,
+  (abs(p.z - 70.0) - 3.0 - (rXY - (flywheelRadius - 8.5)) * 0.41) * 0.925,
+);
+fwRimBody = max(fwRim, fwRimInner, -fwGroove);
+fwHub = intersectChamfer(rXY - 19.0, abs(p.z - 69.5) - 12.5, 1.5);
+fwWebRing = max(rXY - 24.0, abs(p.z - 70.0) - 5.5);
+fwBoreR = clamp(9.03 - 1.5 * (p.z - 60.0) / 22.0, 7.53, 9.03);
+fwBore = rXY - fwBoreR;
+fwKeyway = max(abs(p.x) - 2.5, p.y - (fwBoreR + 2.2), -p.y);
+
+// 6 pitched cooling-fan spokes around the hub.
+spokeLocal = remap(
+  () {
+    q = [
+      p.x,
+      p.y * cos(radians(28.0)) - (p.z - 70.0) * sin(radians(28.0)),
+      p.y * sin(radians(28.0)) + (p.z - 70.0) * cos(radians(28.0)),
+    ];
+    return remap(box([14.0, -2.4, -7.5], [flywheelRadius - 8.0, 2.4, 7.5], intersectRound(1.0)), q);
+  }(),
+  map.patternPolarXY(6),
+);
+spokes = max(spokeLocal, abs(p.z - 70.0) - 10.0, rXY - (flywheelRadius - 7.0));
+flywheelLocal = max(
+  unionRound(min(fwRimBody, fwHub, fwWebRing), spokes, 1.5),
+  -fwBore,
+  -fwKeyway,
+);
+flywheelLocal.box = [[-flywheelRadius - 2.0, -flywheelRadius - 2.0, 55.0], [flywheelRadius + 2.0, flywheelRadius + 2.0, 85.0]];
+flywheel = placeOnCrank(flywheelLocal);
+
+// Flywheel retention M12 washer & ISO 4032 threaded hex nut (spinning with shaft).
+fwWasher = placeOnCrank(transform.translate(fastener.washer(12.0), [0.0, 0.0, 82.0]));
+fwNut = placeOnCrank(transform.translate(fastener.nutThreaded(12.0), [0.0, 0.0, 82.0 + catalog.washerThickness(12.0)]));
+
+// ── Baseplate & Rubber Anti-Vibration Isolation Feet ──
+baseTop = axisZ - 62.0;
+base = boxCentered([0.0, 20.0, baseTop - 5.0], [192.0, 168.0, 10.0], intersectChamfer(2.0));
+
+anchorPts = [
+  [82.0, -52.0, 0.0], [-82.0, -52.0, 0.0],
+  [82.0, 90.0, 0.0], [-82.0, 90.0, 0.0],
+];
+rubberFeet = unionSharp(map((pt) {
+  return coneCapped([pt.x, pt.y, baseTop - 22.0], [pt.x, pt.y, baseTop - 10.0], 14.0, 12.0);
+}, anchorPts));
+
+// ── Standard ISO Fasteners & Washers ──
+m6WasherT = catalog.washerThickness(6.0);
+m8WasherT = catalog.washerThickness(8.0);
+
+// 4x M6x40 socket head cap screws + washers holding the cylinder head.
+headWashers = unionSharp(map((s) {
+  return transform.translate(fastener.washer(6.0), [s.x * 31.0, s.y * 31.0, headTop]);
+}, corners4));
+headScrews = unionSharp(map((s) {
+  return fastener.shcsSeated(6.0, 40.0, [s.x * 31.0, s.y * 31.0, headTop + m6WasherT], [0.0, 0.0, -1.0]);
+}, corners4));
+
+// 4x M8x20 hex head bolts + washers holding the cylinder barrel to the crankcase.
+barrelWashers = unionSharp(map((s) {
+  return transform.translate(fastener.washer(8.0), [s.x * 37.0, s.y * 37.0, axisZ + 53.0]);
+}, corners4));
+barrelBolts = unionSharp(map((s) {
+  return transform.translate(
+    fastener.hexScrew(8.0, 20.0),
+    [s.x * 37.0, s.y * 37.0, axisZ + 53.0 + m8WasherT],
+  );
+}, corners4));
+
+// 8x M5x14 ISO 7380-1 button-head screws securing front & rear bearing covers.
+frontBtnBase = transform.rotateX(fastener.button(5.0, 14.0), -pi / 2.0);
+rearBtnBase = transform.rotateX(fastener.button(5.0, 14.0), pi / 2.0);
+frontCoverBolts = unionSharp(map((s) {
+  return transform.translate(frontBtnBase, [s.x * 19.1, 53.0, axisZ + s.y * 19.1]);
+}, corners4));
+rearCoverBolts = unionSharp(map((s) {
+  return transform.translate(rearBtnBase, [s.x * 19.1, -53.0, axisZ + s.y * 19.1]);
+}, corners4));
+
+// 4x M8x22 hex head bolts + washers clamping crankcase feet to baseplate.
+footWashers = unionSharp(map((s) {
+  return transform.translate(fastener.washer(8.0), [s.x * 74.0, s.y * 28.0, axisZ - 50.0]);
+}, corners4));
+footBolts = unionSharp(map((s) {
+  return transform.translate(
+    fastener.hexScrew(8.0, 22.0),
+    [s.x * 74.0, s.y * 28.0, axisZ - 50.0 + m8WasherT],
+  );
+}, corners4));
+
+// 4x M8x20 socket head cap screws + washers anchoring baseplate to rubber feet.
+baseAnchorWashers = unionSharp(map((pt) {
+  return transform.translate(fastener.washer(8.0), [pt.x, pt.y, baseTop]);
+}, anchorPts));
+baseAnchorBolts = unionSharp(map((pt) {
+  return fastener.shcsSeated(8.0, 20.0, [pt.x, pt.y, baseTop + m8WasherT], [0.0, 0.0, -1.0]);
+}, anchorPts));
+
+darkFasteners = unionSharp([headScrews, rodBolts, baseAnchorBolts]);
+zincFasteners = unionSharp([
+  headWashers, barrelBolts, barrelWashers,
+  frontCoverBolts, rearCoverBolts,
+  footBolts, footWashers, baseAnchorWashers,
+  fwWasher, fwNut, reliefRing,
+]);
+
+// ── Realistic Materials ──
+caseMat, caseColor = coating.blueHammertone();
+aluminumMat, aluminumColor = cast.dieCastAluminum();
+machinedMat, machinedColor = metal.aluminum();
+rodMat, rodColor = cast.forgedSteel();
+steelMat, steelColor = metal.steel();
+ironMat, ironColor = metal.castIron();
+castIronMat, castIronColor = cast.sandCastIron();
+chromeMat, chromeColor = metal.chromium();
+darkScrewMat, darkScrewColor = plated.blackZincPlatedSteel();
+zincScrewMat, zincScrewColor = plated.zincPlatedSteel();
+filterMat, filterColor = molded.texturedPlastic();
+filterPaperMat, filterPaperColor, filterPaperH, filterPaperS = paper.kraft([0.92, 0.78, 0.32], 0.05);
+brassMat, brassColor = metal.brass();
+copperMat, copperColor = metal.copper();
+baseMat, baseColor = coating.blackWrinkleCoat();
+clearGlassMat, clearGlassColor = glass.clear();
+amberGlassMat, amberGlassColor = glass.amber();
+rubberColor = [0.12, 0.12, 0.13];
+
+// ── Orient Pump with Flywheel Facing the Viewer ──
+turned(body) {
+  placed = transform.rotateZ(body, pi);
+  return placed;
+}
+
+// Flywheel finish: rough sand-cast iron on spokes/rim sides, bright turned iron in the V-groove & hub face.
+fwGrooveMask = texture.mask(aboutCrank, flywheelRadius - 9.2, 0.4) * (1.0 - texture.mask(abs(p.y + 70.0), 7.2, 0.4));
+fwHubFaceMask = (1.0 - texture.mask(aboutCrank, 19.5, 0.4)) * texture.mask(-p.y, 81.2, 0.3);
+fwMachinedMask = max(fwGrooveMask, fwHubFaceMask);
+fwTurnedLay = cross(vector.dirY, p - [0.0, -70.0, axisZ]);
+fwMachinedMat = material.withLay(material.withRoughness(steelMat, 0.22), fwTurnedLay, 0.75);
+fwFinalMat = material.blend(castIronMat, fwMachinedMat, fwMachinedMask);
+fwFinalColor = color.mixOklab(castIronColor, steelColor, fwMachinedMask);
+
+crankTurnedLay = cross(vector.dirY, p - [0.0, 0.0, axisZ]);
+crankFinalMat = material.withLay(material.withRoughness(steelMat, 0.2), crankTurnedLay, 0.7);
+
+crankcaseShown = turned(crankcase);
+crankcaseShown.material = caseMat;
+crankcaseShown.color = caseColor;
+
+bearingCoversShown = turned(bearingCovers);
+bearingCoversShown.material = aluminumMat;
+bearingCoversShown.color = aluminumColor;
+
+bearingsShown = turned(bearings);
+bearingsShown.material = chromeMat;
+bearingsShown.color = chromeColor;
+
+crankShown = turned(crank);
+crankShown.material = crankFinalMat;
+crankShown.color = steelColor;
+
+pistonShown = turned(piston);
+pistonShown.material = machinedMat;
+pistonShown.color = machinedColor;
+
+pistonRingsShown = turned(unionSharp(pistonRings, wristPinBody));
+pistonRingsShown.material = ironMat;
+pistonRingsShown.color = ironColor;
+
+rodShown = turned(rod);
+rodShown.material = rodMat;
+rodShown.color = rodColor;
+
+linerShown = turned(liner);
+linerShown.material = ironMat;
+linerShown.color = ironColor;
+
+barrelShown = turned(barrel);
+barrelShown.material = castIronMat;
+barrelShown.color = castIronColor;
+
+valvePlateShown = turned(valvePlate);
+valvePlateShown.material = steelMat;
+valvePlateShown.color = steelColor;
+
+headShown = turned(head);
+headShown.material = aluminumMat;
+headShown.color = aluminumColor;
+
+darkFastenersShown = turned(darkFasteners);
+darkFastenersShown.material = darkScrewMat;
+darkFastenersShown.color = darkScrewColor;
+
+zincFastenersShown = turned(zincFasteners);
+zincFastenersShown.material = zincScrewMat;
+zincFastenersShown.color = zincScrewColor;
+
+filterHousingShown = turned(filterHousing);
+filterHousingShown.material = filterMat;
+filterHousingShown.color = filterColor;
+
+filterElementShown = turned(filterElement);
+filterElementShown.material = filterPaperMat;
+filterElementShown.color = filterPaperColor;
+
+brassFittingsShown = turned(brassFittings);
+brassFittingsShown.material = brassMat;
+brassFittingsShown.color = brassColor;
+
+copperTubeShown = turned(copperTube);
+copperTubeShown.material = copperMat;
+copperTubeShown.color = copperColor;
+
+sightGlassShown = turned(sightGlass);
+sightGlassShown.material = clearGlassMat;
+sightGlassShown.color = clearGlassColor;
+
+sightOilShown = turned(sightOil);
+sightOilShown.material = amberGlassMat;
+sightOilShown.color = amberGlassColor;
+
+breatherCapShown = turned(breatherCap);
+breatherCapShown.material = filterMat;
+breatherCapShown.color = filterColor;
+
+flywheelShown = turned(flywheel);
+flywheelShown.material = fwFinalMat;
+flywheelShown.color = fwFinalColor;
+
+baseShown = turned(base);
+baseShown.material = baseMat;
+baseShown.color = baseColor;
+
+rubberFeetShown = turned(rubberFeet);
+rubberFeetShown.material = material.rubber;
+rubberFeetShown.color = rubberColor;
+
+return crankcaseShown, bearingCoversShown, bearingsShown, crankShown,
+       pistonShown, pistonRingsShown, rodShown, linerShown,
+       barrelShown, valvePlateShown, headShown,
+       darkFastenersShown, zincFastenersShown,
+       filterHousingShown, filterElementShown, brassFittingsShown, copperTubeShown,
+       sightGlassShown, sightOilShown, breatherCapShown,
+       flywheelShown, baseShown, rubberFeetShown;

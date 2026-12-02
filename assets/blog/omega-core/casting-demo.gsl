@@ -1,0 +1,1090 @@
+@scene(660, 20)
+@duration(157.377)
+
+// INVESTMENT CASTING A DRILL BIT ON A DIGITAL METAL TREE, in seventeen captioned steps, cut to
+// the music like a video. The music is omega-core's drum_machine.gsl example, arranged at length:
+// eighty bars at its 122 bpm, so a beat is 0.492 s and a bar 1.967 s.
+//
+// Every step is a whole number of bars and its caption comes up on its first downbeat. A caption
+// stays up long enough to read, about a second and fifteen characters a second, but clears a bar
+// before the next step. Every animation starts and ends on a beat.
+//
+//   1  the bit, its carbide brazed on                10  the shell, coat by coat
+//   2  the carbide and the braze taken off           11  the shell cut open, the print burned out
+//   3  the casting turned shank up and moved out     12  the pour
+//   4  a sprue: a cylinder, then the real one        13  the cooling, which takes the warp back out and cracks the shell
+//   5  gates                                         14  the shell broken away
+//   6  the warp simulated, then inverted             15  sawn; three parts and the sprue gone, the stubs ground
+//   7  the tree: the branch patterned                16  shot peened, then back to where it began
+//   8  the labels                                    17  the carbide brazed back on
+//   9  the printed pattern, lightweight and strong
+//
+// The tree is built with a few pieces of Digital Metal's libraries, copied
+// below from dm/sprue, dm/layout and dm/gate. One field, `tree`, is
+// computed once at each point; every step is a cheap cut, offset, blend or
+// threshold of it, and the heat and the finish are colour.
+// All lengths in mm; the bit's own drawing is in inches.
+
+@caption("A mining drill bit: tungsten carbide inserts brazed to a cast steel body", 0, 5.90164)
+@caption("Digital Metal's AI analyzes the body and develops a casting strategy", 7.86885, 12.7869)
+@caption("We orient the body in the direction of the pour", 15.7377, 20.1639)
+@caption("A sprue and pouring cup are added to supply the molten steel", 23.6066, 29.0164)
+@caption("Gates join the part to the sprue to complete the branch", 31.4754, 36.3934)
+@caption("We simulate the plastic deformation of the casting process and invert it", 39.3443, 45.2459)
+@caption("The branch is patterned around the sprue, forming a tree", 47.2131, 52.1311)
+@caption("The tree is embossed with its work order on top and alloy on the sides", 55.082, 60.9836)
+@caption("It is 3D printed as a pattern optimized to be lightweight and strong", 62.9508, 68.8525)
+@caption("The pattern is dipped in ceramic, coat after coat, to build a shell", 74.7541, 80.6557)
+@caption("In the furnace, the pattern sublimates and the shell is fired", 82.623, 96.3934)
+@caption("~1,600°C Molten steel fills the hot shell", 98.3607, 108.197)
+@caption("The steel cools and shrinks to the warp-corrected size", 110.164, 115.082)
+@caption("The shell easily breaks away", 118.033, 121.967)
+@caption("The parts are sawn from the tree and their gates ground or machined off", 125.902, 131.803)
+@caption("Shot peening evens and hardens the surface", 133.77, 137.705)
+@caption("Finally, the carbide teeth are brazed on", 145.574, 155.41)
+
+import "synth";
+import "synth/seq";
+import "synth/drum";
+import "synth/fm";
+
+// ── The sprue, its gates and their layout ──
+// Copied from Digital Metal's dm/sprue, dm/gate and dm/layout, only the basic tree this demo
+// draws: the cup and shaft, its mounting hole and vents, the engraved labels, a rounded
+// horizontal gate, and four branches on the diagonals.
+sprueShaftDiameter = 50;
+sprueTopDiameter = 120;
+sprueConeStartZ = 5;
+sprueConeHeight = 60;
+sprueTopChamfer = 5;
+sprueMountHoleDiameter = 9.9;
+sprueMountHoleDepth = 60;
+sprueVentTaper = 1.5;
+sprueGateBlendRadius = 4;
+sprueShaftRadius = sprueShaftDiameter * 0.5;
+sprueVentSize = sprueTopChamfer * 0.6;
+sprueTopZ = sprueConeStartZ + sprueConeHeight;
+
+// Functions, not fields, so that a sprue moved by a remap reads them at its own point.
+sprueTopField() { return p.z - sprueTopZ; }
+sprueConeField() { return rampOffset(length(p.xy), p.z, sprueConeStartZ, sprueTopZ, sprueShaftDiameter * 0.5, sprueTopDiameter * 0.5); }
+sprueMountHoleBottom() { return -p.z + sprueTopZ - sprueMountHoleDepth; }
+
+// The sprue as cast: the cup and the shaft below it, `height` long below z = 0.
+sprueSolid(height) {
+  return intersectChamfer(intersectRound(sprueConeField(), -p.z - height, 10), sprueTopField(), sprueTopChamfer);
+}
+
+// The mounting hole down the middle of the cup: a void to subtract.
+sprueMountHole() {
+  return max(circleXY(vector.zero.xy, sprueMountHoleDiameter * 0.5), sprueMountHoleBottom());
+}
+
+// One vent on the +x side of the cup's rim, and the twelve round it: voids to subtract.
+sprueVentOne() {
+  cone = sprueConeField();
+  top = sprueTopField();
+  return (abs(cone - top) / sqrt2 + abs(p.y) * sprueVentTaper - (cone + top + sprueVentSize * sqrt2) / sqrt2) / sqrt3
+    - sprueVentSize * 0.5;
+}
+sprueVents() {
+  return remap(sprueVentOne(), domain.patternPolarXY(12));
+}
+
+// The sprue with its top and cone fields given, so they can carry engravings. Returns (solid, vents).
+sprueParts(height, sprueTop, sprueCone) {
+  sprueShaft = max(intersectChamfer(intersectRound(sprueCone, -p.z - height, 10), sprueTop, sprueTopChamfer), -sprueMountHole());
+  sprueHole = (abs(sprueCone - sprueTop) / sqrt2 + abs(p.y) * sprueVentTaper - (sprueCone + sprueTop + sprueVentSize * sqrt2) / sqrt2) / sqrt3
+    - sprueVentSize * 0.5;
+  return sprueShaft, remap(sprueHole, domain.patternPolarXY(12));
+}
+
+// A plain sprue. Returns (solid, vents).
+spruePlain(height) {
+  sprueShaft, sprueHoles = sprueParts(height, sprueTopField(), sprueConeField());
+  return sprueShaft, sprueHoles;
+}
+
+sprueTextHeight = 7.2;
+sprueTextWidth = 0.05;
+sprueTextDepth = 1;
+
+// A sprue engraved with a part number on its top face and round its cone, and the alloy's name
+// wrapped round the shaft. Returns (solid, vents).
+sprueLabeled(height, partString, alloyString) {
+  partNumber = text.center(partString, [0, sprueMountHoleDiameter], sprueTextHeight, sprueTextWidth, sprueTextWidth * 3);
+  alloyWidth = text.width(alloyString, sprueTextHeight) + sprueTextHeight;
+  alloy = remap(
+    text.left(alloyString, -sprueTextHeight * vector.dirY * 0.5, sprueTextHeight, sprueTextWidth, sprueTextWidth * 3),
+    [(p.z > alloyWidth ? p.z : mod(-p.z, alloyWidth)) - sprueTextHeight * 0.25, p.y < 0 ? p.x : -p.x, 0]
+  );
+  ringCenterZ = sprueConeStartZ + sprueConeHeight * 0.75;
+  polar = domain.patternPolarXY(4);
+  ring = remap(partNumber, [polar.y, polar.z - ringCenterZ + sprueMountHoleDiameter + sprueTextHeight * 0.5, polar.x]);
+  coneText = min(alloy, ring);
+
+  top = sprueTopField();
+  debossedTop = max(min(-partNumber, top + sprueTextDepth), top);
+  cone = sprueConeField();
+  debossedCone = max(min(-coneText, cone + sprueTextDepth), cone);
+  sprueShaft, sprueHoles = sprueParts(height, debossedTop, debossedCone);
+  return sprueShaft, sprueHoles;
+}
+
+// A straight gate of obround section, width x height, from the part surface at `pos` back to the
+// sprue's axis along -x, reaching gatePenetration into the part, centered on y = 0.
+gateHorizontalRoundCentered(pos, width, height, gatePenetration) {
+  center = [pos.x * 0.5 + gatePenetration * 0.5, 0, pos.z];
+  span = pos.x + gatePenetration;
+  fillet = min(width, height) * 0.5;
+  dy = abs(p.y - center.y) - (width * 0.5 - fillet);
+  dz = abs(p.z - center.z) - (height * 0.5 - fillet);
+  section = length([max(dy, 0), max(dz, 0)]) + min(max(dy, dz), 0) - fillet;
+  return max(section, abs(p.x - center.x) - span * 0.5);
+}
+
+// Four branches on the diagonals, one layer. Returns (angles, heights).
+layoutFourSquare1(span) {
+  angles = [pi / 4, 3 * pi / 4, 5 * pi / 4, 7 * pi / 4];
+  heights = [0, 0, 0, 0];
+  return angles, heights;
+}
+
+// ── The clock ──
+// The music is the master clock. stepBar is the bar each step's caption comes up on, as the captions
+// above have it, and every animation is timed in beats from its own step's first downbeat:
+// during(step, from, to) runs from beat `from` to beat `to` of that step. To retime a step, give it
+// more or fewer bars here and in the captions; later steps keep their shape.
+musicBpm = 122;
+beatSeconds = 60 / musicBpm;
+barSeconds = 4 * beatSeconds;
+runBars = 80;
+runSeconds = runBars * barSeconds;
+clock = time % runSeconds;
+stepBar = [0, 4, 8, 12, 16, 20, 24, 28, 32, 38, 42, 50, 56, 60, 64, 68, 74];
+captionAt = [0, 7.86885, 15.7377, 23.6066, 31.4754, 39.3443, 47.2131, 55.082, 62.9508, 74.7541, 82.623, 98.3607, 110.164, 118.033, 125.902, 133.77, 145.574];
+
+// Every animation starts fast and settles: a quadratic ease out.
+during(step, from, to) { return ease.outQuadratic(clamp((clock - captionAt[step - 1] - from * beatSeconds) / ((to - from) * beatSeconds), 0, 1)); }
+after(step, beats) { return clock > captionAt[step - 1] + beats * beatSeconds ? 1 : 0; }
+
+unbrazed = during(2, 4, 5);
+teethOff = during(2, 5, 10);
+analysing = during(2, 5, 8) - during(2, 17, 19);
+turned = during(3, 5, 13);
+sprueIn = during(4, 5, 8);
+cupped = during(4, 10, 14);
+gatesIn = during(5, 5, 11);
+simulated = during(6, 4, 8);
+inverted = during(6, 9, 15);
+labelled = during(8, 5, 8);
+printing = after(9, 5);
+printed = during(9, 5, 14);
+coats = (during(10, 4, 5) + during(10, 6, 7) + during(10, 8, 9) + during(10, 10, 11) + during(10, 12, 13)) / 5;
+sectioned = during(11, 4, 10);
+burned = during(11, 8, 28);
+poured = after(12, 2);
+ladled = during(12, 1, 4);
+filled = during(12, 4, 20);
+rippling = during(12, 4, 8) - during(12, 20, 24);
+cooled = during(13, 4, 12);
+coolingSeconds = max(clock - captionAt[12] - 4 * beatSeconds, 0);   // since the steel began to cool
+cracked = cooled;                    // the shell cannot follow the steel as its warp comes out, and cracks
+shed = during(14, 4, 12);
+sawn = during(15, 4, 8);
+lifted = during(15, 8, 10);
+ground = during(15, 8, 16);
+peened = during(16, 4, 12);
+returned = during(16, 12, 20);
+teethOn = during(17, 3, 8);
+torchSeconds = max(clock - captionAt[16] - 8 * beatSeconds, 0);     // since the torch came on
+torched = during(17, 8, 9) * exp(-max(torchSeconds - 4.0, 0) / 2.5);   // on for four seconds, then the joint cools as the casting did
+rebrazed = during(17, 10, 13);
+
+// There are four branches from when the pattern begins until the other three have gone.
+spread = after(7, 5) * (lifted < 0.995 ? 1 : 0);
+fanned = during(7, 5, 13) * spread;
+hero = 1 - turned + returned;
+
+// The warp: +1 is the distortion the simulation predicts, -1 its inverse, which is cut into the
+// pattern and stays until the steel cools and bends it back out.
+warp = simulated - 2 * inverted + cooled;
+
+// ── The tree, laid out as a Digital Metal tree document lays one out ──
+// The sprue's cup is at the top, z = 5 to 65, and its shaft hangs below z = 0.
+// Each branch is drawn along +x and hung at an angle and a drop from layout.
+// There is one layer of branches, so the shaft stops level with the bits' tips.
+verticalSpan = 176;
+angles, heightsRaw = layoutFourSquare1(verticalSpan);
+branchDrop = heightsRaw[0] + verticalSpan * 0.5;
+sprueLength = verticalSpan;
+
+// The branch: the bit hanging shank up at this radius, one gate into its
+// shank and one into the wing that faces the sprue.
+treeRadius = 112.0;
+flangeZ = -5.0;                     // the underside of the bit's flange, in the branch's frame
+gateSpread = 57.0;                  // the gates sit this far above and below the branch's z = 0
+gateWidth = 20.0;
+gateHeight = 26.0;
+gatePenetration = 2.0;
+stubLength = 6.0;                   // what the saw leaves on the wing; the shank's stub is longer
+cutPlane = 54.0 - stubLength;       // where the saw crosses both gates
+stubReach = 36.0;                   // how far the longer stub stands off the part
+partScale = 1.016;                  // the pattern is 1.6% over size, for the steel's shrink as it cools
+
+shellThickness = 8.0;
+shellTop = sprueConeStartZ + sprueConeHeight * 0.75;   // the shell stops three quarters of the way up the cup
+pourTop = shellTop - 2;
+shardSize = 16.0;                   // the shell breaks into cells this size; the print burns out in cells half as big
+treeLow = -190.0;
+treeHigh = 70.0;
+
+// The lower gate feeds a tooth that sits to one side of the branch. It leaves the sprue on its
+// centre line and joggles over: the straight bar, sheared in y by a smooth step along its run
+// from the shaft to the part. Dividing by the shear's slope keeps the field a distance.
+lowerGateAt = [54, -14, -gateSpread];
+joggleLength = lowerGateAt.x - sprueShaftRadius;
+
+lowerGate() {
+  along = clamp((p.x - sprueShaftRadius) / joggleLength, 0, 1);
+  slope = lowerGateAt.y * 6 * along * (1 - along) / joggleLength;
+  bar = remap(gateHorizontalRoundCentered(lowerGateAt, gateWidth, gateHeight, gatePenetration),
+              [p.x, p.y - lowerGateAt.y * ease.quadratic(along), p.z]);
+  return bar / sqrt(1 + slope * slope);
+}
+
+branchGates() {
+  return unionSharp(
+    gateHorizontalRoundCentered([79, 0, gateSpread], gateWidth, gateHeight, gatePenetration),
+    lowerGate()
+  );
+}
+
+// The copies fan out of the branch at the last of layout's angles, a quarter turn apart at the end.
+fanStart = angles[3] - 2 * pi;
+wedge = (angles[1] - angles[0]) * fanned;
+firstCopy = -1;
+fanCenter = (firstCopy + 1.5) * wedge;
+
+// ── The camera's part: the viewer's is fixed, so the scene turns and the bit comes to it, at one scale throughout ──
+// The tree is turned an eighth so the camera looks between two branches, and
+// sits high in a roomy scene: the pour needs the space above it, the captions the space below.
+treeCenter = [0, 0, -58];
+heroAxis = [1, 1, 0];
+heroAngle = radians(-150) * hero;
+partCenter = [treeRadius, 0, flangeZ] * (1 - hero) + [0, 0, treeCenter.z + branchDrop] * hero;
+shrink = 1 + (partScale - 1) * (turned - cooled);
+
+// Each wing fillets into the body at this one radius, in inches.
+wingFillet = 0.30;
+
+// The seats are cut last, from the finished blank, with a rounded intersection that breaks their rim
+// to this radius, in inches, leaving a groove along every seam for the braze. Each seat is its
+// insert's three faces that touch the steel: its back, its floor and its inner end. The insert's
+// exposed faces are carried on out through the steel, so no sliver is left where they fall short
+// of the steel's outline.
+seatEdge = 0.04;
+
+// ── The body, as near a true distance as fast blends allow ──
+// Every piece is an exact distance: a convex outline read in a plane, turned about the axis or
+// swept straight across a thickness. They are joined only by max, min and one unionRound: the
+// wings fillet into the junk slots' cone, and the flange and the shank's taper are joined sharp, so
+// no blend reaches the taper where the wings' chamfers come close to it.
+
+// Exact distance to a convex outline, its corners counterclockwise, written out edge by edge so
+// it costs a few dot products: inside, the farthest of the edge lines; outside, the nearest edge.
+edgeOut(q, a, b) { e = b - a; return (e.y * (q.x - a.x) - e.x * (q.y - a.y)) / length(e); }
+edgeNear(q, a, b) { e = b - a; w = q - a; return length(w - e * clamp(dot(w, e) / dot(e, e), 0, 1)); }
+convex4(q, a, b, c, d) {
+  h = max(edgeOut(q, a, b), edgeOut(q, b, c), edgeOut(q, c, d), edgeOut(q, d, a));
+  return h <= 0 ? h : min(edgeNear(q, a, b), edgeNear(q, b, c), edgeNear(q, c, d), edgeNear(q, d, a));
+}
+// The exact 2D box, corner `low` to corner `high`.
+box2(q, low, high) {
+  d = abs(q - (low + high) / 2) - (high - low) / 2;
+  return length(max(d, 0)) + min(max(d.x, d.y), 0);
+}
+
+// A 2D outline swept across a thickness: the exact extrusion, `t` the point's coordinate across
+// it, between `low` and `high`.
+across(d2, t, low, high) {
+  q = [d2, abs(t - (low + high) / 2) - (high - low) / 2];
+  return length(max(q, 0)) + min(max(q.x, q.y), 0);
+}
+
+// The turned body, in (radius, height), as three convex pieces round the bore: the junk slots'
+// floor, a cone from the bottom of the core up to the flange; the flange; and the shank's taper.
+// Pieces that only met face to face would leave the distance at zero across each shared face, a
+// sheet with no thickness inside the steel, so each joint is overlapped, inside the steel and
+// sharp, so nothing outside moves: the taper runs 0.2 in down into the flange along its own line,
+// and a bridge, the cone's own band from 0.06 in below the flange to 0.08 in into it, spans the
+// other. The cone itself stays where it was, since the wings' fillet blends into it.
+slotCore(q) { return convex4(q, [0.625, -1.45], [1.285, -1.45], [1.8937, 0.021], [0.625, 0.021]); }
+flangeAndShank(q) {
+  flange = box2(q, [0.625, 0.021], [1.935, 0.425]);
+  shank = convex4(q, [0.625, 0.225], [1.5685, 0.225], [1.201, 3.225], [0.625, 3.225]);
+  bridge = convex4(q, [0.625, -0.06], [1.8602, -0.06], [1.9268, 0.101], [0.625, 0.101]);
+  return min(flange, shank, bridge);
+}
+// The wings' envelope, turned: the gauge cylinder, chamfered at 45 degrees toward the flange. Its
+// other corners are put far off, where they are never the nearest.
+envelope(q) { return convex4(q, [-30, -30], [2.362, -30], [2.362, -0.406], [-30, 31.956]); }
+
+// Each wing's side, in (distance along the wing, height): its inner end, and the two facets of its
+// working face below, at its insert's edge angles and about 45 thou behind them. The envelope and
+// the body bound it outward and upward, so its fourth corner is put far off up the outer facet.
+shortSide(q) { return convex4(q, [0.94, -3.0154], [1.7916, -3.3593], [12.0, 0.3571], [0.94, 30]); }
+longSide(q) { return convex4(q, [0.38, -2.8959], [1.8199, -3.3595], [12.0, 0.3571], [0.38, 30]); }
+
+// The short wing runs out along +x, its cutting face on y = 0 and its back on y = 1.1.
+wingShort() { return across(shortSide([p.x, p.z]), p.y, 0, 1.1); }
+// The long wing runs out along +y, its cutting face on x = 0 and its back on x = -1.2.
+wingLong() { return across(longSide([p.y, p.z]), p.x, -1.2, 0); }
+
+// The carbide: a quarter-inch plate on each wing's seat, proud of the steel by 60 thou. Each plate
+// also stands out a tenth of an inch past its wing's inner end, the one toward the axis (x = 0.94
+// on the short wing, y = 0.38 on the long one), so its end is not flush with the wing's: the
+// braze's chamfer, 1.5 mm along each face, wraps the plate where it leaves the wing, and the
+// plate's end stays clear of it.
+toothShortInto(d) {
+  edge = max(dot(p.xz, [-0.3746, -0.927]) - 2.402, dot(p.xz, [0.3423, -0.9396]) - 3.725);
+  return max(-p.y, p.y - 0.25 - d, p.z + 2.36 - d, 0.84 - p.x, length(p.xy) - 2.40, edge);
+}
+
+toothLongInto(d) {
+  edge = max(dot(p.yz, [-0.3067, -0.9518]) - 2.595, dot(p.yz, [0.3427, -0.9394]) - 3.737);
+  return max(p.x, -0.25 - d - p.x, p.z + 2.36 - d, 0.28 - p.y, length(p.xy) - 2.40, edge);
+}
+
+// A seat is a corner of three square planes. Its distance is the exact one, rounded by seatFillet
+// on every edge, so the cut leaves a true fillet in each inside corner of the steel and the
+// distance out from the seat, which the brazing heat follows, is round there and not a miter.
+seatFillet = 0.06;
+roundCorner(a, b, c) {
+  q = [a, b, c] + seatFillet;
+  return length(max(q, 0)) + min(max(q.x, q.y, q.z), 0) - seatFillet;
+}
+// Each seat stops at a plane out in the junk slot, halfway to the next wing, so its open sides
+// cannot cut into the back of a neighbouring wing.
+seatShort() { return max(roundCorner(p.y - 0.25, p.z + 2.36, 0.94 - p.x), -0.19 - p.y); }
+seatLong() { return max(roundCorner(-0.25 - p.x, p.z + 2.36, 0.38 - p.y), p.x - 0.47); }
+seatsInches() {
+  pair = min(seatShort(), seatLong());
+  return min(pair, remap(pair, [-p.x, -p.y, p.z]));
+}
+
+toothShort() { return toothShortInto(0); }
+toothLong() { return toothLongInto(0); }
+teethInches() {
+  pair = min(toothShort(), toothLong());
+  return min(pair, remap(pair, [-p.x, -p.y, p.z]));
+}
+// The braze is laid against the seat's own three cutting planes, not the body: the steel behind each
+// plate's back or above its floor, and only out from its wing's inner end, which the plate stands
+// past. Each plate is paired with its own planes, which are endless and
+// would reach the other plates. The braze is what a chamfer of the planes and the plate adds, with
+// the planes and the plate taken back out; only the chamfer's own face is taken, as the whole
+// chamfered union is never more than either and would leave a skin of no thickness over both.
+// The plate it is cut by is pushed two thou into its seat, through the back and the floor: a plate
+// sits exactly on its seat, so planes and carbide both measure zero across the whole joint, and
+// cutting by the plate itself would leave the braze a face of no thickness there.
+seatPlanesShort() { return max(min(0.25 - p.y, -2.36 - p.z), 0.94 - p.x); }
+seatPlanesLong() { return max(min(p.x + 0.25, -2.36 - p.z), 0.38 - p.y); }
+// The blend is an Lp one of norm 0.75, fuller than a chamfer (which is norm 1). Outside its reach
+// the blend falls back to the nearer field, which would leave the braze a skin on the plate, so the
+// braze is kept to where both fields are within the blend's width.
+brazeNorm = 0.75;
+brazeOne(planes, plate, plateInto, setback) {
+  return max(unionLp(planes, plate, setback, brazeNorm), planes - setback, plate - setback, -planes, -plateInto);
+}
+brazeInches(setback) {
+  pair = min(brazeOne(seatPlanesShort(), toothShort(), toothShortInto(0.002), setback),
+             brazeOne(seatPlanesLong(), toothLong(), toothLongInto(0.002), setback));
+  return min(pair, remap(pair, [-p.x, -p.y, p.z]));
+}
+
+// ── The warp ──
+// How far the bit bows, as a curvature for domain.bendXZ: far more than life, so it reads.
+// The bit's ends lean up to 7 degrees.
+warpCurvature = 1 / 800.0;
+
+blankInches() {
+  r = length(p.xy);
+  pair = min(wingShort(), wingLong());
+  wings = max(min(pair, remap(pair, [-p.x, -p.y, p.z])), envelope([r, p.z]));
+  body = min(unionRound(slotCore([r, p.z]), wings, wingFillet), flangeAndShank([r, p.z]));
+  // Last of all, the four seats, cut out with a rounded intersection.
+  return intersectRound(body, -seatsInches(), seatEdge);
+}
+
+// ── The library's labelled sprue, one value at a time ──
+// These are only read for colour. Each returns one field, because a function
+// that returns two must not be remapped: the viewer's shader then compiles
+// the whole font in and reads the sprue's fields at the wrong point.
+plainSprue() {
+  body, holes = spruePlain(sprueLength);
+  return body;
+}
+labeledSprue() {
+  body, holes = sprueLabeled(sprueLength, "S4340-T010", "S4340");
+  return body;
+}
+
+// ── The whole scene, written out at treeAt, the point in the tree's own frame ──
+treeAt = domain.rotateXY(p, pi / 4) + treeCenter;
+
+// Fold the branch round the sprue. The copies fan out of the one that was
+// there, and the fold's seam stays in the gap behind them, so it cuts none.
+around = atan(treeAt.y, treeAt.x) - fanStart - fanCenter;
+fanAngle = around - 2 * pi * round(around / (2 * pi)) + fanCenter;
+copyIndex = clamp(round(fanAngle / max(wedge, 0.001)), firstCopy, firstCopy + 3);
+turn = copyIndex * wedge + fanStart;
+branchAt = [treeAt.x * cos(turn) + treeAt.y * sin(turn), treeAt.y * cos(turn) - treeAt.x * sin(turn), treeAt.z + branchDrop];
+
+// Once sawn, the sprue, what is left of the gates and three of the four parts come away together: up, and gone.
+// The fold ends in the same instant they go, which leaves the one part that stays.
+other = (abs(copyIndex) > 0.5 ? 1 : 0) * spread;
+away = 1 - 0.9 * lifted;
+feedAt = [treeAt.x / away, treeAt.y / away, 20 + (treeAt.z - 150 * lifted - 20) / away];
+feedBranchAt = [branchAt.x / away, branchAt.y / away, feedAt.z + branchDrop];
+gone = (lifted > 0.995 ? 1000 : 0);
+
+// While the others leave, their wedges of the fold must still know the part that stays is there,
+// or a ray crossing one would step straight through it. A cylinder round that part, which lies
+// wholly inside its own wedge, is bound enough.
+keptRadius = 70.0;
+keptAt = [treeAt.x * cos(fanStart) + treeAt.y * sin(fanStart) - treeRadius, treeAt.y * cos(fanStart) - treeAt.x * sin(fanStart)];
+keptGuard = length(keptAt) - keptRadius + 1000 * (1 - other * (lifted > 0 ? 1 : 0));
+
+// The warp: the bit as a plate standing between its two gates, bent to an arc in the plane
+// through the sprue's axis. Its belly is toward the sprue when the curvature is positive and
+// away when negative. The gates flex with it: fixed at the sprue, and carried along with the bit
+// where they meet it. Where the bend squeezes space the field is scaled down to stay a distance.
+partAt = branchAt + (feedBranchAt - branchAt) * other;
+plateAt = [treeRadius, 0, 0];
+bow = warp * warpCurvature;
+bowedAt = domain.bendXZ(partAt - plateAt, bow) + plateAt;
+squeeze = min(1, length([1 - bow * (partAt.x - plateAt.x), bow * partAt.z]));
+gateFlex = (bowedAt - partAt) * ease.quadratic(clamp((partAt.x - sprueShaftRadius) / joggleLength, 0, 1));
+
+// The bit, in its own frame.
+bitAt = domain.rotateAxis(bowedAt - partCenter, vector.zero, heroAxis, -heroAngle);
+blank = remap(blankInches(), bitAt / (inch * shrink)) * inch * shrink * (1 + (away - 1) * other) * squeeze;
+
+// Its carbide slides down the axis onto the seats, and a chamfer of braze holds it there (brazeInches).
+seated = 1 - teethOff + teethOn;
+brazed = 1 - unbrazed + rebrazed;
+toothFrame = (bitAt + [0, 0, 70 * (1 - seated)]) / inch;
+tooth = remap(teethInches(), toothFrame) * inch;
+carbideAt = tooth + 4 * (1 - clamp(seated * 8, 0, 1)) + (seated < 0.001 ? 1000 : 0);
+brazeSetback = 1.5 * brazed + 0.01;   // the chamfer's leg along each face, in mm
+// The planes are endless and the steel is not, so the braze is kept within a chamfer's leg of the
+// steel itself; elsewhere, past the steel's outline, it would stand out from the plate as a fin.
+brazeAt = max(remap(brazeInches(brazeSetback / inch), toothFrame) * inch, blank - brazeSetback)
+  + (brazed < 0.001 ? 1000 : 0);
+
+// There are no gates at all until the sprue is fully formed; then they grow out
+// from its shaft. The saw crosses both on one plane, and
+// leaves a stub of each on the part, which is then worn back to the part's own offsets.
+reach = mix(sprueShaftRadius - 6, 92, gatesIn);
+ungated = gatesIn < 0.001 ? 1000 : 0;
+gateBars = remap(branchGates(), branchAt + gateFlex);
+stubDepth = stubReach * (1 - ground);
+stub = max(gateBars, cutPlane - branchAt.x, branchAt.x - reach, blank - stubDepth) + 1000 * other + ungated;
+runners = max(remap(branchGates(), feedBranchAt + gateFlex), feedBranchAt.x - min(cutPlane - 3 * sawn + 200 * other, reach)) + ungated;
+
+// The sprue: a plain cylinder first, then the real one, solid: no mounting hole and no vents yet.
+barStock = max(length(feedAt.xy) - sprueShaftRadius * sprueIn, feedAt.z - sprueTopZ, -sprueLength - feedAt.z);
+sprueNow = mix(barStock, remap(sprueSolid(sprueLength), feedAt), cupped);
+feed = unionRound(runners, sprueNow, sprueGateBlendRadius) * away + gone + (sprueIn < 0.005 ? 1000 : 0);
+
+parts = min(blank, stub);
+tree = min(parts, feed, keptGuard);
+
+// The pour: a ball of steel above the cup, shrinking as it runs down the sprue,
+// and a level that rises through the whole tree under a rippling surface.
+level = mix(treeLow, pourTop, filled) + 1000 * (1 - poured);
+ripple = 2.5 * rippling * sin(2 * pi * (length(treeAt.xy) / 90 - clock / (2 * beatSeconds)));   // a ripple every two beats
+surface = treeAt.z - level - ripple;
+ladleAt = [0, 0, sprueTopZ + 46];
+ladleRadius = 38 * ladled * pow(1 - filled, 0.3333);
+stream = max(length(treeAt.xy) - 6 * clamp(filled * 20, 0, 1) * clamp((1 - filled) * 6, 0, 1), treeAt.z - ladleAt.z, level - 5 - treeAt.z);
+pouring = unionRound(length(treeAt - ladleAt) - ladleRadius, stream + (filled < 0.001 ? 1000 : 0), 6 * ladled + 0.01)
+  + (filled > 0.999 ? 1000 : 0) + (ladled < 0.001 ? 1000 : 0) + 1000 * (1 - poured);
+
+// The print sweeps in from the top down: a front falls through the tree, the printed pattern above it.
+printFront = mix(treeHigh, treeLow, printed);
+printingNow = printing * (1 - poured);
+
+// The steel: the design until the print's front has passed it, then nothing until the pour, then the casting.
+solidAt = max(unionRound(intersectRound(tree, surface, 4), pouring, 5), printingNow > 0.5 ? treeAt.z - printFront : -1000)
+  + (printingNow > 0.5 && printed > 0.999 ? 1000 : 0);
+
+// One Voronoi pattern, at two sizes: half size to eat the print, full size to crack and shed the shell.
+cell = mix(shardSize / 2, shardSize, after(13, 0));
+walls = remap(noise.cellularEdges(cell), treeAt) / 2;
+burnFront = clamp(burned * 1.3 - 0.3 * (treeHigh - treeAt.z) / (treeHigh - treeLow), 0, 1);
+shedFront = clamp((shed * (treeHigh - treeLow + 60) - (treeHigh - treeAt.z)) / 60, 0, 1);
+
+// The printed pattern: the same tree with the mounting hole and the vents cut.
+// The print is opaque, so only its outside is modelled: no lattice inside. It
+// is there only above the print's front, which sweeps down over the design.
+skinned = max(tree, -remap(sprueMountHole(), feedAt));
+pattern = max(skinned, -remap(sprueVents(), feedAt), printFront - treeAt.z);
+printAt = max(pattern, burnFront * cell * 0.75 - 0.5 - walls)
+  + 1000 * (1 - printing) + (burned > 0.999 ? 1000 : 0);
+
+// The shell: the tree, offset, coat by coat. It stops below the cup's rim, where its edge is
+// rounded into the capping plane, and it is cut open toward the camera.
+viewCut = -treeAt.y - mix(170, treeRadius / sqrt2, sectioned);   // from just clear of the shell to the two front bits' axes
+// The dipped and stuccoed surface is lumpy: gradient noise, scaled by the library to be safe to add
+// to a distance (noise.fbmBump3), raised as the coats go on. The field is divided by its bound so
+// the ray march does not step through a lump; the section's cut face stays flat.
+stuccoRelief = remap(noise.fbmBump3(5, 0.5, 2.3), treeAt);
+// Only the outside is stuccoed; the inside is the casting's own surface, warp and all.
+shellWall = max((tree - shellThickness * coats + 1.1 * coats * stuccoRelief) / 1.9, 0.05 - tree);
+shellAt = max(intersectRound(shellWall, treeAt.z - shellTop, 3 * coats + 0.01), viewCut,
+              cracked * 0.35 + shedFront * cell * 0.7 - 0.05 - walls)
+  + (coats < 0.001 ? 1000 : 0) + (shed > 0.999 ? 1000 : 0);
+
+steel = solidAt;
+print = printAt;
+shell = shellAt;
+carbide = carbideAt;
+braze = brazeAt;
+
+scene = [[-340, -340, -300], [340, 340, 340]];
+steel.box = scene;
+print.box = scene;
+shell.box = scene;
+carbide.box = scene;
+braze.box = scene;
+
+// ── Colour and heat: none of this is in the ray march ──
+
+// How a hot body looks at a temperature, as a colour and a strength the screen can show:
+// dull red at 600 C, orange at 1000, yellow-white where steel pours at 1600.
+heatColor(celsius) {
+  t = clamp((celsius - 550) / 1000, 0, 1);
+  return [1, 0.12 + 0.83 * t * t, 0.02 + 0.65 * t * t * t];
+}
+heatStrength(celsius) { return clamp((celsius - 520) / 650, 0, 1.6); }
+
+// heated(material, celsius): the same surface, glowing as hot as it is. The steel, the shell and the braze all wear it.
+heated(m, celsius) {
+  return material.blend(m, material.glowing(heatColor(celsius), heatStrength(celsius)), clamp(heatStrength(celsius), 0, 1));
+}
+// The same, glowing `gain` times as bright: the molten steel, a little brighter than its shell.
+heatedBright(m, celsius, gain) {
+  return material.blend(m, material.glowing(heatColor(celsius), gain * heatStrength(celsius)), clamp(heatStrength(celsius), 0, 1));
+}
+
+// A colour between two colours. (The builtin mix, given vectors here, fails to build for the viewer.)
+tint(from, to, t) { return from + (to - from) * t; }
+
+steelGray = [0.70, 0.71, 0.72];
+designGray = [0.50, 0.54, 0.60];     // the design: one plain steel for part, sprue and gates, not the finished bit's
+asCast = [0.44, 0.43, 0.42];
+cutSteel = [0.82, 0.83, 0.85];
+resin = [0.96, 0.78, 0.38];
+
+// Shot peening: a dimple about 1.6 mm across, one per cell of a small cellular pattern that rides on
+// the bit. Each cell is peened at its own moment, picked from its cell ID, so the surface fills in
+// dimple by dimple. (One value per function: a remapped function that returns two or more values
+// is miscompiled for the viewer.)
+dimpleSize = 1.62;
+dimples = remap(noise.cellular(dimpleSize), bitAt) / dimpleSize;
+peenTurn() {
+  f1, f2, cell = noise.cellularCell(dimpleSize);
+  return noiseHash3(cell + [101, 0, 0]).x;
+}
+peenedHere = remap(peenTurn(), bitAt) < peened ? 1 : 0;
+// Where a dimple is too small for the screen to show, it fades to the average shade rather than shimmering.
+peenedColor = steelGray * (0.93 + 0.16 * (dimples - 0.45) * texture.fadeDetail(dimpleSize));
+
+// The labels: the sprue library's own engraving, read here as ink where it would cut the surface.
+onFeed = feed < parts ? 1 : 0;
+inked = onFeed * labelled * (remap(labeledSprue(), feedAt) - remap(plainSprue(), feedAt) > 0.06 ? 1 : 0);
+designed = turned;                  // the finished bit becomes the design as it is turned
+designColor = tint(tint(tint(peenedColor, designGray, designed), designGray, onFeed), [0.06, 0.06, 0.10], inked);
+
+// Where the saw and then the grinding have been: bright steel, with the grinding's lay.
+cutFace = (sawn > 0.5 ? 1 : 0) * (gateBars < 0.4 ? 1 : 0) * (1 - onFeed)
+  * (abs(blank - stubDepth) < 0.6 ? 1 : (abs(branchAt.x - cutPlane) < 0.6 ? 1 : 0));
+// As cast, the steel is dark with oxide, blotched a hand's width across.
+scaleTone = asCast * (0.85 + 0.3 * clamp(0.5 + 0.5 * remap(noise.gradient(22), treeAt), 0, 1));
+castColor = tint(tint(scaleTone, cutSteel, cutFace), peenedColor, peenedHere);
+
+// Cooling follows Newton's law: the heat still to lose falls by the same share every second, so
+// it goes fast at first and ever slower. The steel loses 1/e of it in steelCoolingSeconds, which
+// puts out its glow, at about 520 C, six and a half seconds in; the shell's enclosed middle,
+// which cannot see out, takes longer.
+ambientCelsius = 30;
+pourCelsius = 1600;
+furnaceCelsius = 950;
+brazingCelsius = 1150;
+steelCoolingSeconds = 5.6;
+
+// The steel is hot from the pour, and hot again where the inserts are brazed on. There the heat
+// starts as a thin hot line along each seat and soaks into the steel as heat does, a distance
+// that grows with the root of the time since the torch came on. How far a point is from a seat
+// is the seats' distance field, rounded into the inside corners.
+steelDiffusivity = 12.0;            // mm2/s, about an alloy steel's
+heatDepth = 3.0;                    // the glow drawn three times as deep as the diffusion length
+heatReach = heatDepth * sqrt(4 * steelDiffusivity * torchSeconds) + 0.3;
+seatDistance = max(remap(seatsInches(), bitAt / (inch * shrink)) * inch * shrink, 0);
+nearTooth = exp(-(seatDistance / heatReach) * (seatDistance / heatReach));
+castCelsius = ambientCelsius + (pourCelsius - ambientCelsius) * exp(-coolingSeconds / steelCoolingSeconds);
+steelCelsius = mix(ambientCelsius, max(castCelsius, ambientCelsius + (brazingCelsius - ambientCelsius) * torched * nearTooth), poured);
+steelHeat = clamp(heatStrength(steelCelsius), 0, 1);
+
+// The bit is the same steel at the end as at the start: the casting takes its finish as it is peened.
+finishedSteel = material.make(0.45, 0.9, 1.5);
+designSteel = material.make(0.55, 0.7, 1.5);
+castSteel = material.make(0.7, 1, 1.5);
+groundSteel = material.withLay(material.make(0.3, 1, 1.5), [0, 0, 1], 0.8);   // the grinding's lay, as a streaked highlight
+castNow = material.blend(material.blend(castSteel, groundSteel, cutFace), finishedSteel, peenedHere);
+steelNow = material.blend(material.blend(finishedSteel, designSteel, designed), castNow, poured);
+// The analysis: while the body is studied, patches of it light up and die away at random, in cyan,
+// yellow and magenta: three of the same pattern, each moved off the others.
+scanAt(offset) { return clamp(remap(noise.gradient4(16, 0.9), bitAt + offset) * 4.0 - 1.0, 0, 1) * analysing; }
+scanC = scanAt([0, 0, 0]);
+scanY = scanAt([37.1, -11.3, 23.7]);
+scanM = scanAt([-19.7, 41.9, -7.3]);
+scanCyan = [0.25, 0.9, 1.0];
+scanYellow = [1.0, 0.85, 0.15];
+scanMagenta = [1.0, 0.25, 0.85];
+scanLight = scanC * scanCyan + scanY * scanYellow + scanM * scanMagenta;
+scan = clamp(scanC + scanY + scanM, 0, 1);
+scanColor = scanLight / max(scanC + scanY + scanM, 0.001);
+
+// The simulation: while the warp is worked out, the steel shows it as a finite element result does,
+// its stress in bands, signed: highest in the middle of the bow and falling to nothing at its ends,
+// as a bending moment does, so red in the middle and green at the ends as the bit bows one way,
+// blue in the middle as it bows the other. The displacement grows with the square of the distance
+// from the middle, so the stress is the full warp's share less the displacement's: 1 - (d/92)^2 at
+// the full warp. The colours grow with the warp, fall back to green as it reverses and grow again,
+// reversed, as it is inverted.
+feaShown = during(6, 3, 4) - during(6, 15, 16);
+feaFull = 0.5 * warpCurvature * 92 * 92;   // the wing tips' displacement at the full warp, in mm
+feaSigned = (warp < 0 ? -1 : 1) * max(abs(warp) - length(bowedAt - partAt) / feaFull, 0);
+feaBand = floor(clamp(0.5 + 0.5 * feaSigned, 0, 1) * 8.999) / 8;
+feaColor = [clamp(1.5 - abs(4 * feaBand - 3), 0, 1), clamp(1.5 - abs(4 * feaBand - 2), 0, 1), clamp(1.5 - abs(4 * feaBand - 1), 0, 1)];
+
+steel.color = tint(tint(designColor, castColor, poured), feaColor, feaShown) * (1 - 0.85 * steelHeat) * (1 + 0.8 * scanLight);
+steel.material = heatedBright(material.blend(material.blend(steelNow, material.make(0.5, 0, 1.5), feaShown), material.glowing(scanColor, 2.5), 0.9 * scan), steelCelsius, 1.5);
+
+// The print is resin from its first layer.
+// The resin is opaque: a translucent one sends every ray through the viewer's
+// glass path, several times the cost, and through the burn-out's cloud of
+// fragments past what the GPU allows a frame.
+print.color = resin;
+print.material = material.make(0.25, 0, 1.5);
+
+// The shell is fired while the print burns out, evenly, as a furnace soaks it, so it is already
+// glowing when the metal arrives. The metal heats it further, a little ahead of its own level,
+// so the top of the shell is hot too once the tree is full. Then it cools as the steel does,
+// the middle of the tree last.
+reached = poured * clamp((level + 15 - treeAt.z) / 15, 0, 1);
+enclosed = 1 - clamp(length(treeAt.xy) / 150, 0, 1);
+fired = during(11, 4, 12);   // the furnace heats the shell from when it is cut open, ahead of the print's burning
+shellHot = ambientCelsius + (furnaceCelsius + 50 * enclosed - ambientCelsius) * fired + 250 * reached;
+shellCelsius = ambientCelsius + (shellHot - ambientCelsius) * exp(-coolingSeconds / (steelCoolingSeconds * (1 + 0.6 * enclosed)));
+shellHeat = clamp(heatStrength(shellCelsius), 0, 1);
+// The ceramic is a stucco: an uneven cream, a little darker where the slurry ran thick.
+// Hot, the shell glows brightest in the hollows between its lumps, where it is thinnest and sees
+// the most of the hot metal, and dullest on the tips of the lumps.
+// The section's cut face is the inside of the ceramic, not its stuccoed skin: one even, darker
+// grey-cream, with no lumps or mottle and a glow that does not follow the lumps.
+sectionFace = clamp(1 + viewCut / 0.5, 0, 1);   // 1 on the cut face, 0 half a millimetre into the shell
+// The inside surface, the offset that is the casting itself, is plain too: no stucco colour.
+innerFace = clamp((1 - tree) / 0.9, 0, 1);   // 1 on the inner offset, 0 a millimetre out into the shell
+plainFace = max(sectionFace, innerFace);
+// The same noise as the relief, read with its sign: the relief adds to the distance, so where the
+// noise is high the surface sinks, a hollow, and lumps is 1 on the tips.
+lumps = mix(clamp(0.5 - 0.4 * remap(noise.fbm3(5, 0.5, 2.3), treeAt), 0, 1), 0.5, plainFace);
+mottle = mix(0.95 + 0.07 * clamp(0.5 + 0.5 * remap(noise.gradient(30), treeAt), 0, 1), 1, plainFace);
+stucco = [0.93, 0.91, 0.85] * mottle * (0.9 + 0.2 * lumps) * (1 - 0.45 * sectionFace);
+shellGlowCelsius = shellCelsius + 160 * (0.5 - lumps) * clamp((shellCelsius - 450) / 300, 0, 1);
+shell.color = stucco * (1 - 0.85 * clamp(heatStrength(shellGlowCelsius), 0, 1));
+shell.material = heated(material.make(0.95, 0, 1.5), shellGlowCelsius);
+
+// Brazing: the teeth and the steel round them are brought up to heat, the braze runs in, and it all cools.
+brazeCelsius = ambientCelsius + (brazingCelsius - ambientCelsius) * torched;
+torchHeat = clamp(heatStrength(brazeCelsius), 0, 1);
+carbide.color = [0.20, 0.21, 0.23] * (1 - 0.8 * torchHeat);
+carbide.material = heated(material.make(0.35, 1, 1.5), brazeCelsius);
+
+// The braze: a brass-coloured fillet, laid down hot at the end.
+braze.color = [0.83, 0.62, 0.24] * (1 - 0.8 * torchHeat);
+braze.material = heated(material.make(0.3, 1, 1.5), brazeCelsius);
+
+// ── The soundtrack ──
+// omega-core's drum_machine.gsl, played as it is and arranged at length: its 122 bpm swung kit, its
+// FM bass line, its Am7 and Fmaj7 electric-piano stabs and its sweeping saw pad, every pattern as
+// the example has it. The pictures are cut to its bars. Parts come in and go out with the story,
+// and the stabs change instrument with the work: a bell for the carbide, a soft triangle for the
+// analysis, electric piano and then a square-wave clav for the design, marimba for the printed
+// resin, a drawbar organ for the shell, the furnace and the pour, a filtered saw for the cast
+// steel, the bell again for the finished bit and brass for the braze. Each stab is played by
+// whatever was current when it began. While the shell is built up coat by coat, the organ and the
+// pad darken with it; the pour opens them up again as the steel rises. The effects are arpeggios
+// of the chord of the bar, rising for what forms and falling for what breaks, each timed in beats
+// from its step and computed only inside its own window.
+
+// The groove runs on unwrapped time, so it carries straight on across the loop: the patterns are one
+// and two bars long and the loop is 80 bars. The arrangement reads the bar within the loop.
+clk = seq.clock(time, musicBpm, 4, 0.56);
+loopClk = seq.clock(clock, musicBpm, 4, 0.56);
+rst = seq.rest;
+
+// --- The arrangement, in bars (a bar is 16 steps). sectionOf is 1 when a hit's onset is in [a, b). ---
+onsetBar(h) { return seq.wrap(floor(h.z / 16), runBars); }
+between(t, a, b) { return t >= a ? (t < b ? 1 : 0) : 0; }
+playing(h, gate) { return [h.x, h.y * gate, h.z, h.w, h[4]]; }
+// The kit and the bass: in after the opening four bars, as the example brings them in after two;
+// thinned for the print and the shell; out for the furnace; the bass alone, low, under the pour;
+// back for the cooling and the finishing; out for the brazing.
+fullKit(h) { b = onsetBar(h); return max(between(b, 4, 32), max(between(b, 60, 76), 0)); }
+kickIn(h) { b = onsetBar(h); return max(fullKit(h), max(between(b, 32, 42), between(b, 56, 60))); }
+hatsIn(h) { b = onsetBar(h); return max(fullKit(h), max(between(b, 32, 38), between(b, 56, 60))); }
+bassIn(h) { b = onsetBar(h); return max(between(b, 4, 42), between(b, 50, 76)); }
+keysIn(h) { b = onsetBar(h); return between(b, 0, 80); }
+
+// --- Drums: one value per sixteenth, 0 = rest, 1-9 = velocity (the example's patterns) ---
+kickPat = [9, 0, 0, 0, 9, 0, 0, 0, 9, 0, 0, 0, 9, 0, 0, 4];
+snarePat = [0, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0, 9, 0, 0, 0];
+clapPat = [0, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 3];
+closedPat = [6, 0, 4, 0, 6, 0, 4, 3, 6, 0, 4, 0, 6, 0, 0, 0];
+openPat = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7, 0];
+
+kick = seq.play(clk, kickPat, (h) { return drum.kick(playing(h, kickIn(h)), 52, 0.32); }, 2.2);
+snare = seq.play(clk, snarePat, (h) { return drum.snare(playing(h, fullKit(h))); }, 1);
+clap = seq.play(clk, clapPat, (h) { return drum.clap(playing(h, fullKit(h))); }, 1);
+hatC = seq.play(clk, closedPat, (h) { return drum.hatClosed(seq.humanize(playing(h, hatsIn(h)), 0.3)); }, 0.25);
+hatO = seq.play(clk, openPat, (h) { return drum.hatOpen(playing(h, fullKit(h))) * seq.choke(clk, closedPat, h, 0.01); }, 2.5);
+
+// --- Congas: the heat's drums. They play while there is heat: quietly from when the furnace
+// fires the shell, then up with the ladle of molten steel and the fill, fading as the steel cools,
+// and, much quieter, again for the brazing. Two heads tuned to the key, A and E, with short tones
+// and a touch of skin noise, so they sit under the music rather than sing over it. A two-bar
+// tumbao: open tones on four, the slap on two, the low head on one and three to hold the pulse,
+// and a fill at the end of the second bar. ---
+congaIn(h) { b = onsetBar(h); return max(between(b, 43, 64), between(b, 74, 80)); }
+pourHeat = max(max(0.3 * fired, 0.5 * ladled) * (1 - filled), filled * exp(-coolingSeconds / steelCoolingSeconds));   // the furnace's and the ladle's heat hand over to the fill's
+congaLevel = clamp(max(pourHeat, 0.3 * torched), 0, 1);   // the brazing's reprise, 10 dB down
+conga(h, tune) {
+  body = sin(synth.glide(tune * 1.5, tune, 0.012, h.x)) * synth.decay(h.x, 0.12) + 0.2 * synth.noiseHP(h.x) * synth.decay(h.x, 0.008);
+  return synth.softclip(body * 1.3, 1) * h.y;
+}
+// The slap: a short, bright head and a crack of noise on the attack.
+slap(h, tune) {
+  body = sin(synth.glide(tune * 2.2, tune * 1.4, 0.006, h.x)) * synth.decay(h.x, 0.05) + 0.6 * synth.noiseHP(h.x) * synth.decay(h.x, 0.006);
+  return synth.softclip(body * 1.4, 1) * h.y;
+}
+// The hits on the beat are accented, two steps up on the rest, so the drums keep time.
+congaHighPat = [0, 0, 0, 0, 9, 0, 0, 4, 0, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0, 9, 0, 0, 4, 0, 0, 0, 0, 8, 5, 6, 7];
+congaLowPat = [7, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 9, 0, 8, 0, 7, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 9, 0, 0, 0];
+slapPat = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+// While the congas are quiet, the low head on one and three stays louder, to keep the pulse: twice
+// the rest at the furnace's and the brazing's level, the lift shrinking to nothing at full heat.
+pulseLift = 2.5 - 1.5 * congaLevel;
+onPulse(h) { return seq.wrap(h.z, 8) < 0.5 ? pulseLift : 1; }
+congas = (seq.play(clk, congaHighPat, (h) { return conga(playing(h, congaIn(h)), synth.mtof(64)); }, 1.2)
+  + seq.play(clk, congaLowPat, (h) { return conga(playing(h, congaIn(h)), synth.mtof(57)) * onPulse(h); }, 1.2)
+  + seq.play(clk, slapPat, (h) { return slap(playing(h, congaIn(h)), synth.mtof(64)); }, 0.5)) * congaLevel;
+
+// --- Bass: [MIDI note, velocity 1-9, length in steps], two bars (the example's line) ---
+bassPat = [[33, 9, 2], rst, rst, [33, 6, 1], rst, rst, [45, 8, 1], rst,
+  [33, 9, 2], rst, [36, 7, 1], rst, [38, 8, 2], rst, rst, rst,
+  [29, 9, 2], rst, rst, [29, 6, 1], rst, rst, [41, 8, 1], rst,
+  [31, 9, 2], rst, [31, 6, 1], rst, [43, 8, 1], rst, [40, 7, 1], rst];
+bass = seq.playNotes(clk, bassPat, (h) { return fm.bass(playing(h, bassIn(h))); }, 0.3);
+
+// --- Keys: the example's three-note stabs, Am7 then Fmaj7, as one pattern: the voice plays the
+// chord of the bar the stab begins in (the example plays the same rhythm in three patterns).
+keysPat = [rst, rst, [57, 7, 2], rst, rst, rst, rst, [57, 5, 1], rst, rst, [57, 7, 2], rst, rst, rst, rst, rst];
+chordTop = (bar) { return seq.wrap(bar, 2) < 0.5 ? 67 : 64; };
+
+// The shell darkens the sound coat by coat, and the pour brightens it again as the steel rises.
+shellDark = coats * (1 - filled);
+
+// Additive voices, cheap beside FM: partials through a low-pass, under a plucked envelope.
+organParts = [[0.5, 0.5], [1, 0.8], [2, 0.6], [3, 0.4], [4, 0.35], [6, 0.25], [8, 0.2]];
+clavParts = [[1, 1.0], [3, 0.42], [5, 0.25], [7, 0.18], [9, 0.14], [11, 0.12]];
+sawParts = [[1, 0.64], [2, 0.32], [3, 0.21], [4, 0.16], [5, 0.13], [6, 0.11], [7, 0.09], [8, 0.08]];
+additive(h, parts, cutoff, attack, decay, sustain, release) {
+  lp = synth.lowpass(cutoff, 1.1);
+  top = chordTop(onsetBar(h));
+  tone = synth.filtered(synth.mtof(h.w), h.x, parts, lp) + synth.filtered(synth.mtof(h.w + 3), h.x, parts, lp) + synth.filtered(synth.mtof(top), h.x, parts, lp);
+  return tone * synth.adsr(h.x, h[4], attack, decay, sustain, release) * h.y * 0.45;
+}
+// Light FM tones for the stabs: two operators each, against the six of the library's patches, so
+// a three-note chord costs a few sines. kind 0 is a bell, 1 an electric-piano tine, 2 a marimba,
+// 3 brass. The library's fm.bass, the example's own, still plays the bass.
+tone(kind, age, gate, f, vel) {
+  sounded = age >= 0 ? 1 : 0;
+  held = age < gate ? 1 : exp(-(age - gate) / (kind > 2.5 ? 0.08 : 0.12));
+  phase = tau * f * age;
+  return sounded * held * (kind < 0.5
+      ? sin(phase + 2.2 * vel * exp(-age / 0.6) * sin(3.5 * phase)) * exp(-age / 1.4)
+    : (kind < 1.5
+      ? sin(phase + 1.4 * vel * exp(-age / 0.5) * sin(phase) + 2.0 * vel * exp(-age / 0.03) * sin(14 * phase)) * exp(-age / 1.2)
+    : (kind < 2.5
+      ? (sin(phase) + 0.5 * sin(4 * phase) * exp(-age / 0.03)) * exp(-age / 0.35)
+      : sin(phase + (1.2 + 1.6 * clamp(age / 0.08, 0, 1)) * vel * sin(phase)) * clamp(age / 0.02, 0, 1) * 0.6)));
+}
+fmChord(h, kind) {
+  top = chordTop(onsetBar(h));
+  return (tone(kind, h.x, h[4], synth.mtof(h.w), h.y) + tone(kind, h.x, h[4], synth.mtof(h.w + 3), h.y) + tone(kind, h.x, h[4], synth.mtof(top), h.y)) * h.y * 0.4;
+}
+stab(h) {
+  b = onsetBar(h);
+  k = playing(h, keysIn(h));
+  return k.y < 0.001 ? 0
+    : (b < 4 ? fmChord(k, 0)
+    : (b < 8 ? additive(k, synth.triPartials, 4000, 0.01, 0.4, 0.5, 0.3) * 1.2
+    : (b < 20 ? fmChord(k, 1)
+    : (b < 32 ? additive(k, clavParts, 2600, 0.003, 0.12, 0.25, 0.08)
+    : (b < 38 ? fmChord(k, 2)
+    : (b < 56 ? additive(k, organParts, 3200 - 2800 * shellDark, 0.01, 0.5, 0.8, 0.12) * 0.75
+    : (b < 68 ? additive(k, sawParts, 1500, 0.004, 0.2, 0.35, 0.1)
+    : (b < 74 ? fmChord(k, 0)
+    : fmChord(k, 3) * 0.7))))))));
+}
+keys = seq.playNotes(clk, keysPat, stab, 0.4);
+
+// --- Pad: the example's two band-limited saws (A2 and E3) through a resonant low-pass whose cutoff
+// sweeps, here once every four bars, and is held low and slow under the pour. ---
+window(a, b, fade) { return clamp((clock - a) / fade, 0, 1) * clamp((b - clock) / fade, 0, 1); }
+cue(step, beats) { return captionAt[step - 1] + beats * beatSeconds; }
+pourHush = window(cue(12, 2), cue(13, 4), 2);
+cutoff = (350 + 1800 * (0.5 - 0.5 * cos(tau * clock / (4 * barSeconds)))) * (1 - 0.75 * shellDark);
+padFilter = synth.lowpass(cutoff, 2.5);
+pad = (synth.filtered(synth.mtof(45), time, synth.sawPartials, padFilter) + synth.filtered(synth.mtof(52) * 1.003, time, synth.sawPartials, padFilter)) * synth.ad(time, 1.5, 1e9) * (1 + 0.4 * pourHush);
+
+// --- The cues, step by step ---
+hitAt(t0, velocity, note, held) { return [clock - t0, velocity, t0, note, held]; }
+
+// An arpeggio: the chord of the bar, rising (dir 1) or falling (dir -1) through it across the octaves
+// from `low`, played on the groove's own swung sixteenths: `count` notes, one every `stride`
+// sixteenths, from sixteenth `start` of the loop. Each note is a pluck, a sine with a quickly
+// fading octave above it, and the three latest notes ring together.
+arpTones(bar) { return seq.wrap(bar, 2) < 0.5 ? [57, 60, 64, 67] : [53, 57, 60, 64]; }
+arpNote(k, count, dir, low) {
+  i = dir > 0 ? k : count - 1 - k;
+  return seq.pick(arpTones(floor(clock / barSeconds)), seq.wrap(i, 4)) + 12 * floor(i / 4) + low - 57;
+}
+pluck(age, f, ring) {
+  return (sin(tau * f * age) + 0.35 * sin(2 * tau * f * age) * exp(-age / (0.3 * ring))) * exp(-age / ring) * (age >= 0 ? 1 : 0);
+}
+arpVoice(start, k, count, stride, dir, low, ring) {
+  age = clock - seq.onset(loopClk, start + k * stride);
+  return k >= 0 && k < count ? pluck(age, synth.mtof(arpNote(k, count, dir, low)), ring) * clamp((3 * stride * beatSeconds / 4 - age) / (beatSeconds / 4), 0, 1) : 0;
+}
+arp(start, count, stride, dir, low, ring) {
+  k = floor((loopClk.w - start) / stride);
+  return loopClk.w >= start && k < count + 3
+    ? arpVoice(start, k, count, stride, dir, low, ring) + arpVoice(start, k - 1, count, stride, dir, low, ring) + arpVoice(start, k - 2, count, stride, dir, low, ring)
+    : 0;
+}
+// A run of `count` notes every `period` sixteenths from `start` until `end`; the last run's tail
+// rings on under the next.
+arps(start, end, period, count, stride, dir, low, ring) {
+  r = floor((loopClk.w - start) / period);
+  runStart = start + r * period;
+  return loopClk.w >= start && loopClk.w < end + period
+    ? arp(runStart, count, stride, dir, low, ring) * (runStart < end ? 1 : 0) + (r >= 1 ? arp(runStart - period, count, stride, dir, low, ring) : 0)
+    : 0;
+}
+// The sixteenth of the loop that a cue falls on: a step's first downbeat plus `beats` beats.
+at(step, beats) { return stepBar[step - 1] * 16 + beats * 4; }
+
+// 2. The braze lets go on a short falling run, and the inserts lift off on a rising note; then the
+// analysis: quick rising runs high up while the body lights up.
+unbrazeAt = cue(2, 4);
+liftAt = cue(2, 5);
+inserts = clock > unbrazeAt && clock < liftAt + 3
+  ? arp(at(2, 4), 4, 1, -1, 81, 0.12) * 0.05 + sin(synth.glide(330, 990, 0.6, clock - liftAt)) * synth.ad(clock - liftAt, 0.05, 0.5) * 0.07
+  : 0;
+blips = analysing > 0.001 ? arps(at(2, 5), at(2, 18), 4, 4, 1, 1, 81, 0.06) * 0.05 * analysing : 0;
+
+// 3. The turn: one slow rising run, a note every sixteenth, as the body comes round.
+turnArp = turned > 0.001 && turned < 0.999 ? arp(at(3, 5), 12, 2, 1, 57, 0.25) * 0.045 : 0;
+
+// 4. The sprue: one held tone, gliding down an octave from E5 as the sprue grows and back up the
+// octave as the cone grows out of it, its pitch following each animation as the warp's tone does,
+// then dying away over two beats. Its phase is the integral of its frequency, in closed form.
+sprueAt = cue(4, 5);
+sprueArea = -0.5 * duringArea(4, 5, 8) + 0.5 * duringArea(4, 10, 14);
+sprueLevel = clamp((clock - sprueAt) / 0.05, 0, 1) * clamp((cue(4, 16) - clock) / (2 * beatSeconds), 0, 1);
+spruePhase = tau * synth.mtof(76) * (clock + sprueArea);
+sprueSound = sprueLevel > 0.001 ? (sin(spruePhase) + 0.3 * sin(2 * spruePhase) + 0.15 * sin(3 * spruePhase)) * sprueLevel * 0.06 : 0;
+
+// 5. The gates: two tones rising as they grow out, a click as they meet the part.
+gateAt = cue(5, 5);
+gateSound = clock > gateAt && clock < gateAt + 4
+  ? (sin(synth.glide(220, 660, 1, clock - gateAt)) * synth.ad(clock - gateAt, 0.3, 1) + sin(synth.glide(165, 494, 1, clock - gateAt - beatSeconds)) * synth.ad(clock - gateAt - beatSeconds, 0.3, 1)) * 0.08
+    + drum.rim(hitAt(gateAt + 6 * beatSeconds, 0.4, 0, 1e9)) * 0.35
+  : 0;
+
+// 6 and 13. The warp: a tone whose pitch follows the warp, up a fifth as the bit bows one way, down
+// an octave below where it began as it bows back, and, when the cooling takes the warp out, from
+// that low note back up to where it began. Its phase is the integral of its frequency, in closed
+// form: duringArea is the integral over time of a step's eased ramp.
+duringArea(step, from, to) {
+  d = (to - from) * beatSeconds;
+  t0 = captionAt[step - 1] + from * beatSeconds;
+  u = clamp((clock - t0) / d, 0, 1);
+  return d * (u * u - u * u * u / 3) + max(clock - t0 - d, 0);
+}
+warpArea = duringArea(6, 4, 8) - 2 * duringArea(6, 9, 15) + duringArea(13, 4, 12);
+warpLevel = window(cue(6, 3), cue(6, 16), 0.5) + window(cue(13, 3), cue(13, 14), 0.5);
+warpPhase = tau * synth.mtof(64) * (clock + 0.5 * warpArea);
+warpTone = warpLevel > 0.001 ? (sin(warpPhase) + 0.3 * sin(2 * warpPhase)) * warpLevel * 0.06 : 0;
+
+// 7. The pattern: an arpeggio of the chord, one note as each new branch swings out, and the same
+// four notes an octave up in the next bar.
+fanAt = cue(7, 5);
+fanNote = (t, note) { return clock > t && clock < t + 2 ? tone(1, clock - t, 0.4, synth.mtof(note), 0.5) * 0.08 : 0; };
+fanAgainAt = fanAt + 4 * beatSeconds;
+fanSound = clock > fanAt && clock < fanAgainAt + 6
+  ? fanNote(fanAt, 69) + fanNote(fanAt + beatSeconds, 72) + fanNote(fanAt + 2 * beatSeconds, 76) + fanNote(fanAt + 3 * beatSeconds, 81)
+    + fanNote(fanAgainAt, 81) + fanNote(fanAgainAt + beatSeconds, 84) + fanNote(fanAgainAt + 2 * beatSeconds, 88) + fanNote(fanAgainAt + 3 * beatSeconds, 93)
+  : 0;
+
+// 8. The labels: two stamps on the beat, the work order on top and the alloy on the sides.
+stampAt = cue(8, 5);
+stamps = clock > stampAt && clock < stampAt + 2
+  ? (drum.tom(hitAt(stampAt, 0.4, 0, 1e9), 160, 0.06) + drum.rim(hitAt(stampAt, 0.45, 0, 1e9))
+     + drum.tom(hitAt(stampAt + beatSeconds, 0.35, 0, 1e9), 140, 0.06) + drum.rim(hitAt(stampAt + beatSeconds, 0.4, 0, 1e9))) * 0.45
+  : 0;
+
+// The serial numbers print with a random arpeggio, so they sound digital: square-ish bleeps on the
+// sixteenths while the text inks in, each note a hashed pick from the bar's chord over two octaves.
+serialHash(k) { return fract(sin(k * 91.345 + 7.13) * 47453.5453); }
+serialNote(k) {
+  return seq.pick(arpTones(floor(clock / barSeconds)), floor(4 * serialHash(k))) + 12 * floor(2 * serialHash(k + 0.5)) + 24;
+}
+bleep(age, f) {
+  x = tau * f * age;
+  return (sin(x) + 0.33 * sin(3 * x) + 0.2 * sin(5 * x)) * exp(-age / 0.07) * (age >= 0 ? 1 : 0);
+}
+serialVoice(start, k, count) {
+  age = clock - seq.onset(loopClk, start + k);
+  return k >= 0 && k < count ? bleep(age, synth.mtof(serialNote(k))) : 0;
+}
+serialStart = at(8, 5);
+serialCount = 12;
+serialK = floor(loopClk.w - serialStart);
+serialBleeps = loopClk.w >= serialStart && serialK < serialCount + 2
+  ? (serialVoice(serialStart, serialK, serialCount) + serialVoice(serialStart, serialK - 1, serialCount)) * 0.05
+  : 0;
+
+// 9. The print: the head sweeping back and forth, a run up the chord and a run back down, each bar,
+// going on through the shell's coats, a step quieter with each, and gone with the fifth.
+printFade = 1 - coats;
+printSound = clock > cue(9, 5) && clock < cue(10, 16) && printFade > 0.001
+  ? (arps(at(9, 5), at(10, 13), 16, 8, 1, 1, 69, 0.08) + arps(at(9, 7), at(10, 15), 16, 8, 1, -1, 69, 0.08)) * 0.04 * printFade
+  : 0;
+
+// 10. The shell: a dunk on the beat for each of the five coats.
+dunk(t) { return clock > t && clock < t + 1 ? sin(synth.glide(220, 70, 0.15, clock - t)) * synth.ad(clock - t, 0.01, 0.25) * 0.15 : 0; }
+coatSound = clock > cue(10, 3) && clock < cue(10, 15)
+  ? dunk(cue(10, 4)) + dunk(cue(10, 6)) + dunk(cue(10, 8)) + dunk(cue(10, 10)) + dunk(cue(10, 12))
+  : 0;
+
+// 11. The furnace: a fast run falling as the shell is cut open, then, once the print is seen to
+// break up (beat 10), crystal: falling runs high up that come thick at first and thin out.
+sliceSound = sectioned > 0.001 && sectioned < 0.999 ? arp(at(11, 4), 16, 1, -1, 88, 0.07) * 0.045 : 0;
+shatter = burned > 0.001 && burned < 0.999 ? arps(at(11, 10), at(11, 20), 8, 8, 1, -1, 93, 0.05) * 0.045 * (0.35 + 0.65 * (1 - burned)) : 0;
+
+// 12. The pour: low and slow. A deep swell as the ladle appears, the congas carrying the fill, and
+// a sub-bass drone breathing with the surface's ripples, one every two beats.
+ladleCue = cue(12, 2);
+ladleSwell = clock > ladleCue && clock < ladleCue + 4 ? sin(synth.glide(45, 55, 1, clock - ladleCue)) * synth.ad(clock - ladleCue, 1, 1.2) * 0.22 : 0;
+droneLevel = window(cue(12, 3), cue(13, 6), 2);
+breath = 0.75 + 0.25 * rippling * sin(tau * clock / (2 * beatSeconds));
+// The steel's voice: the same A an octave and two above the drone, with a few soft partials, so it
+// is heard on small speakers too, under the congas.
+steelPartials(f) { x = tau * f * time; return sin(x) + 0.4 * sin(2 * x) + 0.2 * sin(3 * x); }
+steelVoice = 0.6 * steelPartials(synth.mtof(45)) + 0.4 * steelPartials(synth.mtof(57));
+drone = droneLevel > 0.001 ? (0.3 * sin(tau * synth.mtof(21) * time) + 0.22 * sin(tau * synth.mtof(33) * time) + 0.15 * steelVoice) * droneLevel * breath : 0;
+
+// 13. The cooling: the shell cracks as the warp comes out, short falling runs, densest at first.
+crackle = cooled > 0.001 && cooled < 0.999 ? arps(at(13, 4), at(13, 12), 8, 4, 1, -1, 69, 0.06) * 0.045 * (0.4 + 0.6 * (1 - cooled)) : 0;
+
+// 14. The shell breaks away: one long run cascading down as the pieces fall.
+shedAt = cue(14, 2);
+debris = shed > 0.001 && shed < 0.999 ? arp(at(14, 4), 16, 1, -1, 81, 0.12) * 0.055 : 0;
+
+// 15. The finishing: the saw rasping up and down on the sixteenths, a run rising as the rest of the
+// tree leaves, and the grinder: one tone repeating, dum di-di, an eighth and two sixteenths on
+// every beat, steady for as long as it grinds and ending on a dum on the next bar's downbeat.
+sawStroke(age, f) {
+  x = tau * f * age;
+  return (sin(x) + 0.5 * sin(2 * x) + 0.33 * sin(3 * x) + 0.25 * sin(4 * x) + 0.2 * sin(5 * x)) * synth.ad(age, 0.015, 0.16) * (age >= 0 ? 1 : 0);
+}
+sawSound = sawn > 0.001 && sawn < 0.999 ? (arps(at(15, 4), at(15, 8), 4, 2, 1, 1, 64, 0.06) + arps(at(15, 4) + 2, at(15, 8), 4, 2, 1, -1, 64, 0.06)) * 0.14 : 0;
+liftArp = lifted > 0.001 && lifted < 0.999 ? arp(at(15, 8), 8, 1, 1, 69, 0.1) * 0.045 : 0;
+grindStart = at(15, 8);
+grindEnd = at(15, 16);   // the next bar's downbeat, where the figure lands on its last dum
+// The hits fall on sixteenths 0, 2 and 3 of each beat: the latest at or before sixteenth s, and the
+// one before a hit. Three strokes sound together, so each has died away before it is dropped.
+grindHit(s) { pos = seq.wrap(s, 4); return pos > 0.5 && pos < 1.5 ? s - 1 : s; }
+grindBefore(k) { pos = seq.wrap(k, 4); return pos > 1.5 && pos < 2.5 ? k - 2 : k - 1; }
+grindVoice(k) {
+  accent = seq.wrap(k, 4) < 0.5 ? 1 : 0.7;   // the dum a little harder than the di-di
+  return k >= grindStart && k < grindEnd ? sawStroke(clock - seq.onset(loopClk, k), synth.mtof(76)) * accent : 0;
+}
+grind0 = grindHit(floor(loopClk.w));
+grind1 = grindBefore(grind0);
+grindRun = loopClk.w >= grindStart && loopClk.w < grindEnd + 4 ? grindVoice(grind0) + grindVoice(grind1) + grindVoice(grindBefore(grind1)) : 0;
+grindLastAge = clock - seq.onset(loopClk, grindEnd);
+grindLast = loopClk.w >= grindEnd && grindLastAge < 1.2 ? sawStroke(grindLastAge, synth.mtof(76)) : 0;   // left to ring out
+grindSound = (grindRun + grindLast) * 0.07;
+
+// 16. Shot peening: a patter of falling runs, high and quick, a light kick under every note,
+// thinning as the surface is covered;
+// then one slow rising run as the bit turns back to where it began.
+shotSound = peened > 0.001 && peened < 0.999 ? arps(at(16, 4), at(16, 12), 4, 4, 1, -1, 93, 0.04) * 0.04 * (0.3 + 0.7 * (1 - peened)) : 0;
+peenStep = floor(loopClk.w);
+peenKick = loopClk.w >= at(16, 4) && loopClk.w < at(16, 12)
+  ? drum.kick([clock - seq.onset(loopClk, peenStep), 0.35 + 0.65 * (1 - peened), 0, 0, 1e9], 62, 0.08) * 0.12
+  : 0;
+returnArp = returned > 0.001 && returned < 0.999 ? arp(at(16, 12), 12, 2, 1, 57, 0.25) * 0.04 : 0;
+
+// 17. The brazing: the inserts slide home and click into their seats; a tone climbs as the joint
+// heats and falls as it cools, with the congas back for the heat; the braze runs in on quick rising runs; and it ends on a strummed chord of bells.
+seatAt = cue(17, 3);
+seating = clock > seatAt && clock < seatAt + 3.5
+  ? sin(synth.glide(880, 294, 0.5, clock - seatAt)) * synth.ad(clock - seatAt, 0.05, 0.6) * 0.05 + drum.rim(hitAt(seatAt + 5 * beatSeconds, 0.5, 0, 1e9)) * 0.35
+  : 0;
+// The torch's tone: like the warp's, its pitch follows the heat, up a fifth as the joint comes to
+// temperature and back down as it cools. Its phase is the integral of torched, in closed form:
+// the torch's ramp, less what the cooling takes off after four seconds.
+torchCool = max(torchSeconds - 4.0, 0);
+torchArea = duringArea(17, 8, 9) - (torchCool - 2.5 * (1 - exp(-torchCool / 2.5)));
+torchPhase = tau * synth.mtof(52) * (torchSeconds + 0.5 * torchArea);
+torchSound = torched > 0.001 ? (sin(torchPhase) + 0.3 * sin(2 * torchPhase)) * clamp(torched * 2, 0, 1) * 0.06 : 0;
+sparkle = rebrazed > 0.001 && rebrazed < 0.999 ? arps(at(17, 10), at(17, 14), 4, 4, 1, 1, 81, 0.05) * 0.04 : 0;
+chordAt = 78 * barSeconds;
+// The chord rings on across the loop's seam: its age is counted round the loop.
+chordAge = seq.wrap(clock - chordAt, runSeconds);
+bellNote = (lag, note) { return chordAge > lag && chordAge < lag + 5 ? tone(0, chordAge - lag, 2, synth.mtof(note), 0.6) * 0.06 : 0; };
+endChord = chordAge < 6 ? bellNote(0, 69) + bellNote(0.08, 72) + bellNote(0.16, 76) + bellNote(0.24, 79) : 0;
+
+// --- The mix: the example's, with the effects placed round it; a fade at each end of the loop ---
+center = kick * 0.85 + snare * 0.45 + clap * 0.35 + bass * 0.8 + congas * 0.7;
+mixed = synth.pan(center, 0) + synth.pan(hatC * 0.5 + hatO * 0.35, 0.35) + synth.pan(keys * 0.3, -0.3) + synth.pan(pad * 0.07, -0.6) + synth.pan(pad * 0.07, 0.6);
+effectsMid = inserts + sprueSound + coatSound + ladleSwell + endChord + stamps + seating + peenKick;
+effectsWide = blips + serialBleeps + shatter + crackle + debris + shotSound + sparkle + printSound + sawSound + grindSound;
+air = turnArp + sliceSound + liftArp + returnArp;
+cueGain = 2.0;   // the special tones, 6 dB up on the groove; the pour's sub-bass drone is left where it was
+placed = (synth.pan(effectsMid, 0) + synth.pan(effectsWide, 0.25) + synth.pan(effectsWide, -0.25) + synth.pan(air, -0.15) + synth.pan(gateSound + fanSound, 0.3) + synth.pan(warpTone + torchSound, 0)) * cueGain
+  + synth.pan(drone, 0);
+loopFade = clamp(time / 0.3, 0, 1);      // only the very start; the loop's seam plays straight through
+left = (mixed.x + placed.x) * loopFade;
+right = (mixed.y + placed.y) * loopFade;
+
+return steel, print, shell, carbide, braze, audio(synth.softclip(left, 1.1), synth.softclip(right, 1.1));

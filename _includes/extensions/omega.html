@@ -1,0 +1,54 @@
+<!-- Omega viewer: one model of a folder `gsl export` wrote, live where the browser has WebGPU.
+     viewer: the exported folder's address; file: the model in it; poster: the still shown until
+     the view loads, and instead of it where there is no WebGPU; play: "hover" starts the clock
+     when the pointer first comes over the view, anything else starts it as the view opens;
+     transport: video controls along the bottom, the Parameters panel shut; render_scale: the
+     render resolution it opens at, e.g. 0.5; fullscreen_scale: the one while full screen. -->
+<div class="extensions extensions--omega">
+  <div class="omega-container" id="omega-{{ include.id }}"
+       data-src="{{ include.viewer }}/?file={{ include.file | url_encode }}&amp;embed{% if include.play %}&amp;play={{ include.play | url_encode }}{% endif %}{% if include.transport %}&amp;transport{% endif %}{% if include.render_scale %}&amp;renderScale={{ include.render_scale | url_encode }}{% endif %}{% if include.fullscreen_scale %}&amp;fullscreenScale={{ include.fullscreen_scale | url_encode }}{% endif %}"
+       style="position: relative; width: 100%; aspect-ratio: {{ include.aspect | default: '3 / 2' }}; min-height: 380px; background: #1c1c1c; border: 1px solid #999; overflow: hidden;">
+    {% if include.poster %}
+    <img src="{{ include.poster }}" alt="{{ include.alt | default: '' }}" style="width: 100%; height: 100%; object-fit: cover; display: block;" />
+    {% endif %}
+  </div>
+</div>
+
+<script>
+  (function() {
+    var box = document.getElementById('omega-{{ include.id }}');
+    if (!box || box.dataset.initialized) return;
+    box.dataset.initialized = 'true';
+
+    // The viewer draws with WebGPU. Without it the still stays.
+    if (!navigator.gpu) {
+      box.title = 'The live view needs a browser with WebGPU.';
+      return;
+    }
+
+    function load() {
+      var frame = document.createElement('iframe');
+      frame.src = box.getAttribute('data-src');
+      frame.title = '{{ include.alt | default: "Omega viewer" | escape }}';
+      frame.setAttribute('allowfullscreen', '');
+      frame.style.cssText = 'position: absolute; top: 0; left: 0; width: 100%; height: 100%; border: 0;';
+      box.appendChild(frame);
+    }
+
+    // Each view is a renderer of its own, so one starts only when the reader gets near it.
+    if ('IntersectionObserver' in window) {
+      var observer = new IntersectionObserver(function(entries) {
+        for (var i = 0; i < entries.length; i++) {
+          if (entries[i].isIntersecting) {
+            observer.disconnect();
+            load();
+            return;
+          }
+        }
+      }, { rootMargin: '300px' });
+      observer.observe(box);
+    } else {
+      load();
+    }
+  })();
+</script>

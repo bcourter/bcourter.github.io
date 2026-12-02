@@ -1,0 +1,166 @@
+@scene(420, 20)
+
+// A SINGLE-CYLINDER AIR COMPRESSOR, cut open: does the piston still fit its hard-anodized liner?
+// Three things vary: the piston as machined, the bore as machined, and the coat. The coat's
+// thickness is one number. It sets how the finish looks (coating.hardAnodized) and how far the
+// surface moves (an offset of the field), so the picture and the fit cannot disagree.
+//
+// A 48 mm bore and a 64 mm stroke, about 300 mm tall. All dimensions in mm.
+
+// ── Dimensions ──
+axisZ = -75.0;                       // the crank's axis sits below the origin, so the machine is centred in view
+crankThrow = 32.0;                   // a 64 mm stroke
+rodLength = 96.0;
+@range(23.990, 24.000) pistonRadius = 23.995;   // piston radius as machined (48.00 +0/-0.02 on the diameter)
+@range(24.050, 24.070) boreMachined = 24.060;    // bore radius as machined, before the coat (48.10 +0.04/-0)
+@range(0.025, 0.100) coat = 0.050;               // oxide thickness
+
+// Hard anodize grows about half into the metal and half out of it
+// (a shop rule of thumb; set the fraction your finisher quotes).
+buildup = 0.5;
+grow = buildup * coat;
+linerBottom = 56.0;                  // how far above the crank's axis the liner's open end hangs
+flywheelRadius = 56.0;
+filterRadius = 19.0;
+
+h = p.z - axisZ;                     // height above the crank's axis
+axial = length([p.x, p.y]);          // distance from the cylinder's axis
+aboutCrank = length([p.x, h]);       // distance from the crank's axis
+
+// ── The motion: the crank turns once every 4 seconds ──
+theta = 2 * pi * time / 4 + pi / 6;
+crankPin = [crankThrow * sin(theta), 0, axisZ + crankThrow * cos(theta)];
+wristH = crankThrow * cos(theta) + sqrt(rodLength * rodLength - crankPin.x * crankPin.x);
+wristPin = [0, 0, axisZ + wristH];
+
+// ── Piston, rod and crank ──
+piston = max(axial - pistonRadius, h - (wristH + 22), (wristH - 18) - h);
+
+rodShank = lineSegment(crankPin, wristPin) - 6;
+bigEnd = max(length([p.x - crankPin.x, p.z - crankPin.z]) - 15, abs(p.y) - 8);
+smallEnd = max(length([p.x, h - wristH]) - 11, abs(p.y) - 8);
+rod = min(rodShank, bigEnd, smallEnd);
+
+// Two cheeks join the main journals to the crank pin.
+cheekProfile = lineSegment([0, p.y, axisZ], [crankPin.x, p.y, crankPin.z]) - 13;
+cheeks = max(cheekProfile, abs(abs(p.y) - 12.5) - 3.5);
+crankPinBody = max(length([p.x - crankPin.x, p.z - crankPin.z]) - 9, abs(p.y) - 16);
+journals = max(aboutCrank - 11, p.y - 84, -54 - p.y, 9 - abs(p.y));
+crank = min(cheeks, crankPinBody, journals);
+
+// ── Liner, barrel and head ──
+linerMachined = max(axial - 30, boreMachined - axial, linerBottom - h, h - 152);
+
+// Coating is an offset: subtract the growth and every surface moves out.
+liner = linerMachined - grow;
+
+fins = min(
+  max(axial - 46, abs(h - 62) - 1.5), max(axial - 46, abs(h - 72) - 1.5),
+  max(axial - 46, abs(h - 82) - 1.5), max(axial - 46, abs(h - 92) - 1.5),
+  max(axial - 46, abs(h - 102) - 1.5), max(axial - 46, abs(h - 112) - 1.5),
+  max(axial - 46, abs(h - 122) - 1.5),
+  max(axial - 46, abs(h - 132) - 1.5),
+);
+barrelCore = max(axial - 36, 44 - h, h - 152);
+barrelFlange = boxCentered([0, 0, axisZ + 48], [92, 92, 8]);
+barrelTop = boxCentered([0, 0, axisZ + 146], [84, 84, 12]);
+barrel = max(min(barrelCore, fins, barrelFlange, barrelTop), 30 - axial);
+
+headTop = axisZ + 176;
+head = boxCentered([0, 0, axisZ + 164], [84, 84, 24], intersectChamfer(3));
+
+// Four M6 cap screws hold the head down.
+headScrews = min(
+  fastener.shcsSeated(6, 30, [30, 30, headTop], [0, 0, -1]),
+  fastener.shcsSeated(6, 30, [-30, 30, headTop], [0, 0, -1]),
+  fastener.shcsSeated(6, 30, [30, -30, headTop], [0, 0, -1]),
+  fastener.shcsSeated(6, 30, [-30, -30, headTop], [0, 0, -1]),
+);
+
+// The intake filter and the outlet stand on the head.
+filter = max(length([p.x + 10, p.y]) - filterRadius, headTop - p.z, p.z - (headTop + 42));
+outletStub = max(length([p.x - 22, p.y]) - 7, headTop - p.z, p.z - (headTop + 39));
+outletRun = max(length([p.y, p.z - (headTop + 32)]) - 7, 22 - p.x, p.x - 75);
+outlet = min(outletStub, outletRun);
+
+// ── Crankcase, flywheel and base ──
+caseOuter = boxCentered([0, 0, axisZ - 9], [120, 88, 106], intersectChamfer(4));
+caseCavity = boxCentered([0, 0, axisZ - 8], [104, 72, 92]);
+bearingBosses = max(aboutCrank - 24, abs(p.y) - 54, 40 - abs(p.y));
+deckHole = max(axial - 36, 30 - h);
+journalBore = aboutCrank - 11.02;
+crankcase = max(min(caseOuter, bearingBosses), -caseCavity, -deckHole, -journalBore);
+
+// The flywheel is the pulley too: a rim with a belt groove, a web and a hub.
+flywheelRim = max(aboutCrank - flywheelRadius, (flywheelRadius - 12) - aboutCrank, abs(p.y - 70) - 12);
+beltGroove = max((flywheelRadius - 5) - aboutCrank, abs(p.y - 70) - 5 - (aboutCrank - (flywheelRadius - 5)) * 0.35);
+flywheelWeb = max(aboutCrank - (flywheelRadius - 10), abs(p.y - 70) - 4);
+flywheelHub = max(aboutCrank - 20, abs(p.y - 70) - 14);
+flywheel = max(min(flywheelRim, flywheelWeb, flywheelHub), -beltGroove);
+
+baseTop = axisZ - 62;
+base = boxCentered([0, 22, baseTop - 4], [170, 150, 8], intersectChamfer(2));
+baseBolts = min(
+  fastener.shcsSeated(8, 16, [70, -40, baseTop], [0, 0, -1]),
+  fastener.shcsSeated(8, 16, [-70, -40, baseTop], [0, 0, -1]),
+  fastener.shcsSeated(8, 16, [70, 84, baseTop], [0, 0, -1]),
+  fastener.shcsSeated(8, 16, [-70, 84, baseTop], [0, 0, -1]),
+);
+
+// ── Materials ──
+caseMat, caseColor = coating.blueHammertone();
+aluminumMat, aluminumColor = cast.dieCastAluminum();
+machinedMat, machinedColor = metal.aluminum();
+glassMat, glassColor = glass.clear();
+ghostMat = glass.make(0.0, 1.2, 90);     // a ghost: clear glass with a faint grey tint
+ghostColor = [0.62, 0.66, 0.72];
+rodMat, rodColor = cast.forgedSteel();
+steelMat, steelColor = metal.steel();
+ironMat, ironColor = metal.castIron();
+screwMat, screwColor = plated.blackZincPlatedSteel();
+filterMat, filterColor = molded.texturedPlastic();
+brassMat, brassColor = metal.brass();
+baseMat, baseColor = coating.blackWrinkleCoat();
+warnMat = material.glowing([1.0, 0.12, 0.05], 3.0);
+warnColor = [0.05, 0.0, 0.0];
+
+head.material = aluminumMat;
+head.color = aluminumColor;
+piston.material = machinedMat;
+piston.color = machinedColor;
+rod.material = rodMat;
+rod.color = rodColor;
+crank.material = steelMat;
+crank.color = steelColor;
+headScrews.material = screwMat;
+headScrews.color = screwColor;
+baseBolts.material = screwMat;
+baseBolts.color = screwColor;
+
+// ── Drawn cut open ──
+// The crankcase, the barrel and the liner lose the half in front of y = 0. The liner wears its
+// hard anodize: the one number `coat` sets how the oxide looks and how far the bore closes.
+cutaway = neg(p.y);
+crankcaseShown = max(crankcase, cutaway);
+barrelShown = max(barrel, cutaway);
+linerShown = max(liner, cutaway);
+
+coatMat, coatCol, coatHeight, coatSlope = coating.hardAnodized(machinedMat, machinedColor, coat * 1000);
+
+crankcaseShown.material = caseMat;
+crankcaseShown.color = caseColor;
+barrelShown.material = aluminumMat;
+barrelShown.color = aluminumColor;
+linerShown.material = coatMat;
+linerShown.color = coatCol;
+flywheel.material = ironMat;
+flywheel.color = ironColor;
+base.material = baseMat;
+base.color = baseColor;
+filter.material = filterMat;
+filter.color = filterColor;
+outlet.material = brassMat;
+outlet.color = brassColor;
+
+return crankcaseShown, barrelShown, linerShown, head, headScrews, filter, outlet,
+       piston, rod, crank, flywheel, base, baseBolts;
