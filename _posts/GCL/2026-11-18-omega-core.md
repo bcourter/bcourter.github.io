@@ -187,16 +187,16 @@ That gets you the compiler, the WebGPU viewer with its examples, and every tool 
 
 ### nTop versus Omega
 
-If you're looking for a first-class desktop experience on implicit geometry, in an enterprise-class product, with a road back to CAD, that's [nTop](https://www.ntop.com). Full disclosure: I used to be its CTO, and I'm still a Fellow there.  Omega does not scale as well as nTop.  
+If you're looking for a first-class desktop experience on implicit geometry, in an enterprise-class product, with a road back to CAD, that's [nTop](https://www.ntop.com). Full disclosure: I used to be its CTO, and I'm still a Fellow there.  
 
-Here's what nTop does that Omega doesn't pretend to:
+Here's what nTop does that isn't on the Omega roadmap:
 
-* **A real desktop application.** GPU-accelerated implicits that update while you drag a parameter, with structural and thermal simulation, topology optimization, and a GPU fluids solver in the box.
-* **A road back to CAD.** Implicit bodies leave as Parasolid or STEP for your system of record, and as meshes or nTop's own implicit format for build prep and simulation.
+* **A real desktop application.** Optimized implicits that update while you drag a parameter, with structural and thermal simulation, topology optimization, and a GPU fluids solver in the box.  Omega does not scale as well as nTop.  
+* **A round trip back to CAD.** Implicit bodies leave as Parasolid or STEP for your system of record, and as meshes or nTop's own implicit format for build prep and simulation.
 * **Enterprise plumbing.** The notebook you built at your desk runs headless from a command line or a container, on floating or on-premise licenses.
-* **AI where it's safe.** nTop's new CTO, Marc Jacobs, [put it well](https://ntop.com/resources/blog/from-idea-to-decision-what-were-learning-about-ai-in-engineering): "Language models are probabilistic, and engineering results can't be." Agents reason about the trade study, and geometry that regenerates the same way every time does the computing.
+* **AI where it's safe.** Marc Jacobs, nTop's CTO, [put it well](https://ntop.com/resources/blog/from-idea-to-decision-what-were-learning-about-ai-in-engineering): "Language models are probabilistic, and engineering results can't be." Agents reason about the trade study, and geometry that regenerates the same way every time does the computing.
 
-Same idea, different jobs. nTop is where you'd do the work. Omega is where we find out what the work could become.
+nTop is where you'd do the work.  Omega is where we find out what the work could become.
 
 ### Technical notes
 
