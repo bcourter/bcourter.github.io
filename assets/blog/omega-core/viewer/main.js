@@ -1156,8 +1156,16 @@ btnPauseAnim.addEventListener("click", () => setAnimPausedState(!animPaused));
 
 // ?play on the address starts the clock as the page opens. ?play=hover waits until the pointer
 // first comes over the page (a tap, on a touch screen), so in an article with several views only
-// the one the reader reaches runs. The sound still waits for a click: browsers start audio on one.
+// the one the reader reaches runs. Starting the clock asks for the sound too, and the browser plays
+// it only if the reader has already clicked, tapped or pressed a key somewhere on the page.
 const playOnOpen = new URLSearchParams(window.location.search).get("play");
+// joinSound starts the sound where the running clock is. If the clock was paused while the browser
+// was still letting the sound start, it stops it again.
+const joinSound = () => {
+    if (animPaused) return;
+    audioSystem.seek(getAnimTime());
+    audioSystem.start().then(() => { if (animPaused) audioSystem.stop(); });
+};
 if (playOnOpen !== null) {
     const startClock = () => { if (animPaused) setAnimPausedState(false); };
     if (playOnOpen === "hover") {
@@ -1165,13 +1173,8 @@ if (playOnOpen !== null) {
     } else {
         startClock();
     }
-    // A clock started without a click starts silent: the browser holds the audio until the reader
-    // clicks, taps or presses a key. At the first of those, the sound joins the clock where it is.
-    const joinSound = () => {
-        if (animPaused) return;
-        audioSystem.seek(getAnimTime());
-        audioSystem.start();
-    };
+    // Without that earlier click the clock runs silent, and the sound joins it at the reader's
+    // first click, tap or key here (or the transport's speaker button).
     for (const type of ["pointerdown", "keydown"]) {
         document.addEventListener(type, joinSound, { once: true, capture: true });
     }
@@ -1186,11 +1189,45 @@ if (videoTransport) {
     bar.innerHTML = `
         <button type="button" id="video-play" title="Play / pause" aria-label="Play"><span class="anim-glyph">&#x25B6;</span></button>
         <input type="range" id="video-scrub" min="0" max="10" value="0" step="0.01" aria-label="Time">
-        <span id="video-time">0:00 / 0:00</span>`;
+        <span id="video-time">0:00 / 0:00</span>
+        <button type="button" id="video-sound" hidden></button>`;
     document.getElementById("canvas-container").appendChild(bar);
     const playBtn = bar.querySelector("#video-play");
     const scrub = bar.querySelector("#video-scrub");
     const timeLabel = bar.querySelector("#video-time");
+    // The speaker, for a program with sound: struck through while nothing is heard, because the
+    // browser is holding the sound until a click or the reader muted it. Pressing it turns the
+    // sound on, which is the click the browser waits for; pressed again, it mutes.
+    const soundBtn = bar.querySelector("#video-sound");
+    const speaker = (on) => `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor"
+        stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/>
+        ${on ? `<path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/>` : `<path d="M17 9l5 6M22 9l-5 6"/>`}</svg>`;
+    const audible = () => audioSystem.enabled && audioSystem.audioContext?.state === "running";
+    let shownAudible = null;
+    const showSound = () => {
+        const on = audible();
+        if (on === shownAudible) return;
+        shownAudible = on;
+        soundBtn.innerHTML = speaker(on);
+        soundBtn.title = on ? "Mute" : "Sound on";
+        soundBtn.setAttribute("aria-label", on ? "Mute" : "Turn sound on");
+    };
+    eventManager.addListener("canvas/update-audio", ({ javascript, hasAudio }) => {
+        soundBtn.hidden = !(hasAudio && javascript);
+    });
+    soundBtn.addEventListener("click", () => {
+        if (audible()) {
+            audioSystem.setEnabled(false);
+        } else {
+            audioSystem.setEnabled(true);
+            if (!animPaused) joinSound();
+            else audioSystem.audioContext?.resume();
+        }
+        showSound();
+    });
+    setInterval(showSound, 250);
+    showSound();
     const clock = (s) => {
         const whole = Math.max(0, Math.floor(s));
         return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;

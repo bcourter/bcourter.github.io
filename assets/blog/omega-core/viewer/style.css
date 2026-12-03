@@ -1289,6 +1289,11 @@ body.video-transport .caption-layer {
     background: #333;
 }
 
+#video-transport button svg {
+    display: block;
+    margin: auto;
+}
+
 #video-scrub {
     flex: 1 1 auto;
     min-width: 0;
