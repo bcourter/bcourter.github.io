@@ -1180,6 +1180,24 @@ if (playOnOpen !== null) {
     }
 }
 
+// Set into an article (?embed), a running clock pauses, sound and all, once less than half of the
+// view is on the reader's screen, and runs on from there when half of it is back. A clock the
+// reader paused stays paused. Inside a frame the observer measures against the top page's window.
+if (embedded && "IntersectionObserver" in window) {
+    let pausedByScroll = false;
+    new IntersectionObserver(([entry]) => {
+        if (entry.intersectionRatio < 0.5) {
+            if (!animPaused) {
+                pausedByScroll = true;
+                setAnimPausedState(true);
+            }
+        } else if (pausedByScroll) {
+            pausedByScroll = false;
+            if (animPaused) setAnimPausedState(false);
+        }
+    }, { threshold: 0.5 }).observe(document.documentElement);
+}
+
 // ?transport: a video's controls along the bottom of the view, play / pause, a scrubber and the
 // time, driving the same clock as the Parameters panel's. The scrubber works while the clock runs.
 if (videoTransport) {
