@@ -1132,6 +1132,33 @@ function updateShader(wgslCode, shapeCount = 1, shapeNames = [], meshSdfBindings
 
 // ── Rendering ──
 
+// passBuilt reports whether a full-screen pass's pipeline is built for its
+// material as it now stands, and starts building it if not. The build is
+// renderer.compileAsync, which creates the pipeline with
+// createRenderPipelineAsync, so the browser compiles the shader off its GPU
+// process's main thread. Drawn without it, three.js creates the pipeline
+// synchronously, and the first, uncached compile of a large program holds that
+// thread for seconds (2.3 s for the motorcycle gearbox, measured in Chrome on a Mac),
+// stopping every page in the browser from drawing. Until the build lands, the
+// pass is not drawn and its target keeps what it last held. Call it with the
+// pass's render target set: the pipeline is built for that target.
+const passBuilds = new WeakMap();
+function passBuilt(pass, cam) {
+  const material = pass.children[0].material;
+  const known = passBuilds.get(pass);
+  if (known && known.version === material.version) return known.done;
+  const build = { version: material.version, done: false };
+  passBuilds.set(pass, build);
+  renderer.compileAsync(pass, cam)
+    .catch((e) => console.warn("[render] building a pipeline ahead of drawing failed; drawing builds it", e))
+    .finally(() => {
+      if (passBuilds.get(pass) !== build) return;
+      build.done = true;
+      scheduleRender();
+    });
+  return false;
+}
+
 // render draws one frame. Only the scheduled frame loop passes allowDraft:
 // captures and other direct calls always get the standard tier. useAccum
 // false draws without the progressive sum, for a view other than the one
@@ -1167,9 +1194,13 @@ function render(allowDraft = false, useAccum = true) {
     const draft = !simple && !noGpu && allowDraft && motion.draftNow();
     const target = draft ? draftTarget : shapeTarget;
     const drawShapes = () => {
+      const pass = simple ? simpleScene : getRestTier() === "color" ? colorScene : shapeScene;
       renderer.setRenderTarget(target);
-      renderer.clearColor();
-      renderer.render(simple ? simpleScene : getRestTier() === "color" ? colorScene : shapeScene, shapeCam);
+      // A capture (useAccum false) draws now, building the pipeline if it must.
+      if (!useAccum || passBuilt(pass, shapeCam)) {
+        renderer.clearColor();
+        renderer.render(pass, shapeCam);
+      }
       renderer.setRenderTarget(null);
     };
     if (noGpu) {
@@ -1193,7 +1224,7 @@ function render(allowDraft = false, useAccum = true) {
   if (fieldTarget) {
     renderer.setRenderTarget(fieldTarget);
     renderer.clearColor();
-    if (fieldEnabledU.value > 0.5 && fieldScene) {
+    if (fieldEnabledU.value > 0.5 && fieldScene && (!useAccum || passBuilt(fieldScene, fieldCam))) {
       renderer.render(fieldScene, fieldCam);
     }
     renderer.setRenderTarget(null);
@@ -1603,10 +1634,19 @@ function startProgressive() {
 function progressiveStep() {
   accumRunning = false;
   if (accumDirty || renderPending || !progressiveWanted()) return;
-  frameRate.frame();
   renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
   const src = accumTargets[accumIdx];
   const dst = accumTargets[1 - accumIdx];
+  // No sample is added until the pass is built; the build's end schedules a
+  // frame, which starts the sum again.
+  renderer.setRenderTarget(dst);
+  const built = passBuilt(ptScene, shapeCam);
+  renderer.setRenderTarget(null);
+  if (!built) {
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    return;
+  }
+  frameRate.frame();
   if (accumN === 0) {
     renderer.setRenderTarget(src);
     renderer.setClearColor(0x000000, 0);
