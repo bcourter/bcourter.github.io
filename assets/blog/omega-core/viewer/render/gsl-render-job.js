@@ -1,4 +1,4 @@
-// Render image as a background job.
+// The Export panel's Image (PNG) as a background job.
 //
 // The viewer's progressive pass is one WGSL function, gsl_progressiveFragment,
 // fed by a map of TSL nodes. buildRenderJob snapshots it: the function and
@@ -15,8 +15,25 @@
 // the pixel's coverage, so the background is transparent; a ray that leaves
 // through glass shows the viewer's background colour, as on screen.
 
-// First binding free for textures and samplers; 0-2 are the entry's own.
-const FIRST_RESOURCE_BINDING = 3;
+// First binding free for textures and samplers; 0-4 are the entry's own.
+const FIRST_RESOURCE_BINDING = 5;
+
+// Adaptive sampling: a pixel stops taking samples once its mean is known well
+// enough, so flat surfaces and empty background finish long before the job's
+// sample count, and a tile ends when all its pixels have. A pixel is settled
+// after at least MIN_SAMPLES when
+//   - the standard error of its hit radiance's luminance is at most
+//     ADAPTIVE_TOLERANCE of its mean (plus ADAPTIVE_FLOOR, so a dark pixel is
+//     not held to a vanishing error), and
+//   - the standard error of its coverage is at most COVERAGE_TOLERANCE.
+// A pixel on a silhouette, half covered, never settles on coverage and takes
+// every sample, as before.
+export const ADAPTIVE = Object.freeze({
+  minSamples: 64,
+  tolerance: 0.01,
+  floor: 0.05,
+  coverageTolerance: 0.5 / 255,
+});
 
 // collectWGSL returns the source of a wgslFn and everything it includes,
 // each piece once, dependencies first.
@@ -146,17 +163,20 @@ export function snapshotCall({ fn, name, params = {}, overrides = {}, entryArgs 
 //   overrides  values to bake instead of a node's current one (pixelScale,
 //              which follows the output resolution)
 //   width, height, samples
+//   adaptive   when a pixel may stop early (ADAPTIVE); null takes every sample
 // Throws if the pass takes a parameter it cannot bake.
-export function buildRenderJob({ fn, params, overrides = {}, width, height, samples }) {
+export function buildRenderJob({ fn, params, overrides = {}, width, height, samples, adaptive = ADAPTIVE }) {
   const name = "gsl_progressiveFragment";
   const { src, decls, args, textures, samplers } = snapshotCall({
     fn,
     name,
     params,
     overrides,
-    entryArgs: { uv: "uv", prev: "jobAccum[i]", resolution: "job_resolution", frame: "f32(job.frame)" },
+    entryArgs: { uv: "uv", prev: "prev", resolution: "job_resolution", frame: "f32(job.frame)" },
     firstBinding: FIRST_RESOURCE_BINDING,
   });
+  // Without adaptive sampling no pixel settles before the last sample.
+  const a = adaptive || { minSamples: samples + 1, tolerance: 0, floor: 0, coverageTolerance: 0 };
 
   const wgsl = `${src}
 
@@ -172,15 +192,49 @@ struct gsl_jobFrame {
 @group(0) @binding(0) var<uniform> job: gsl_jobFrame;
 @group(0) @binding(1) var<storage, read_write> jobAccum: array<vec4<f32>>;
 @group(0) @binding(2) var<storage, read_write> jobPixels: array<u32>;
+// Per pixel: x the sum of the squared luminance of its hits, y the samples it
+// has taken, z 1 once it has settled.
+@group(0) @binding(3) var<storage, read_write> jobStats: array<vec4<f32>>;
+// How many of the tile's pixels have settled.
+@group(0) @binding(4) var<storage, read_write> jobSettled: array<atomic<u32>>;
 const job_resolution = vec2<f32>(${f32Literal(width)}, ${f32Literal(height)});
+const job_minSamples: f32 = ${f32Literal(a.minSamples)};
+const job_tolerance: f32 = ${f32Literal(a.tolerance)};
+const job_floor: f32 = ${f32Literal(a.floor)};
+const job_coverageTolerance: f32 = ${f32Literal(a.coverageTolerance)};
+const job_luminance = vec3<f32>(0.2126, 0.7152, 0.0722);
 ${decls.join("\n")}
+
+// gsl_jobSettled says whether a pixel's sum s, over st.y samples, is known
+// well enough (ADAPTIVE in gsl-render-job.js).
+fn gsl_jobSettled(s: vec4<f32>, st: vec4<f32>) -> bool {
+    let n = st.y;
+    let coverage = s.a / n;
+    if (sqrt(max(coverage * (1.0 - coverage), 0.0) / n) > job_coverageTolerance) { return false; }
+    if (s.a < 1.0) { return true; }
+    let mean = dot(s.rgb, job_luminance) / s.a;
+    let variance = max(st.x / s.a - mean * mean, 0.0);
+    return sqrt(variance / s.a) <= job_tolerance * (mean + job_floor);
+}
 
 @compute @workgroup_size(8, 8)
 fn gsl_jobTrace(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (gid.x >= job.size.x || gid.y >= job.size.y) { return; }
     let i = gid.y * job.size.x + gid.x;
+    var st = jobStats[i];
+    if (st.z > 0.5) { return; }
     let uv = (vec2<f32>(job.origin + gid.xy) + 0.5) / job_resolution;
-    jobAccum[i] = ${name}(${args.join(", ")});
+    let prev = jobAccum[i];
+    let next = ${name}(${args.join(", ")});
+    jobAccum[i] = next;
+    let lum = dot(next.rgb - prev.rgb, job_luminance);
+    st.x += lum * lum;
+    st.y += 1.0;
+    if (st.y >= job_minSamples && gsl_jobSettled(next, st)) {
+        st.z = 1.0;
+        atomicAdd(&jobSettled[0], 1u);
+    }
+    jobStats[i] = st;
 }
 
 fn gsl_jobEncode(c: f32) -> f32 {
@@ -189,18 +243,60 @@ fn gsl_jobEncode(c: f32) -> f32 {
 }
 
 // The composite's progressive colour, alone: the tone-mapped mean of the
-// samples that hit, with coverage as alpha. Straight alpha, as PNG stores it.
+// samples that hit, with coverage, over the samples the pixel took, as alpha.
+// Straight alpha, as PNG stores it.
 @compute @workgroup_size(8, 8)
 fn gsl_jobResolve(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (gid.x >= job.size.x || gid.y >= job.size.y) { return; }
     let i = gid.y * job.size.x + gid.x;
     let s = jobAccum[i];
     let rgb = gsl_tonemapPbrNeutral(s.rgb / max(s.a, 1.0));
-    let a = clamp(s.a / f32(max(job.samples, 1u)), 0.0, 1.0);
+    let a = clamp(s.a / max(jobStats[i].y, 1.0), 0.0, 1.0);
     jobPixels[i] = pack4x8unorm(vec4<f32>(gsl_jobEncode(rgb.r), gsl_jobEncode(rgb.g), gsl_jobEncode(rgb.b), a));
 }
 `;
   return { wgsl, textures, samplers, width, height, samples };
+}
+
+// tonemapPbrNeutral is gsl_tonemapPbrNeutral (gsl-shading.js) on one colour.
+function tonemapPbrNeutral(r, g, b) {
+  const startCompression = 0.8 - 0.04;
+  const desaturation = 0.15;
+  const x = Math.min(r, g, b);
+  const offset = x < 0.08 ? x - 6.25 * x * x : 0.04;
+  r -= offset; g -= offset; b -= offset;
+  const peak = Math.max(r, g, b);
+  if (peak < startCompression) return [r, g, b];
+  const d = 1 - startCompression;
+  const newPeak = 1 - d * d / (peak + d - startCompression);
+  const k = newPeak / peak;
+  const t = 1 - 1 / (desaturation * (peak - newPeak) + 1);
+  return [r * k + (newPeak - r * k) * t, g * k + (newPeak - g * k) * t, b * k + (newPeak - b * k) * t];
+}
+
+// encodeSrgb is gsl_jobEncode.
+function encodeSrgb(c) {
+  const x = Math.min(Math.max(c, 0), 1);
+  return x <= 0.0031308 ? 12.92 * x : 1.055 * Math.pow(x, 1 / 2.4) - 0.055;
+}
+
+// resolveSumToPng is gsl_jobResolve on a progressive sum read back from the
+// viewer (RGBA floats, rows from the top): the tone-mapped mean of the samples
+// that hit, with coverage over n samples as alpha, written as a PNG.
+export function resolveSumToPng(sum, n, width, height) {
+  const image = new Uint8ClampedArray(width * height * 4);
+  for (let i = 0; i < width * height; i++) {
+    const hits = sum[i * 4 + 3];
+    const inv = 1 / Math.max(hits, 1);
+    const rgb = tonemapPbrNeutral(sum[i * 4] * inv, sum[i * 4 + 1] * inv, sum[i * 4 + 2] * inv);
+    image[i * 4] = Math.floor(encodeSrgb(rgb[0]) * 255 + 0.5);
+    image[i * 4 + 1] = Math.floor(encodeSrgb(rgb[1]) * 255 + 0.5);
+    image[i * 4 + 2] = Math.floor(encodeSrgb(rgb[2]) * 255 + 0.5);
+    image[i * 4 + 3] = Math.floor(Math.min(Math.max(hits / Math.max(n, 1), 0), 1) * 255 + 0.5);
+  }
+  const canvas = new OffscreenCanvas(width, height);
+  canvas.getContext("2d").putImageData(new ImageData(image, width, height), 0, 0);
+  return canvas.convertToBlob({ type: "image/png" });
 }
 
 // RenderJob runs one job in a worker. Callbacks:

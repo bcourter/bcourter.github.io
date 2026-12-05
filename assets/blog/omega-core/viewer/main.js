@@ -59,6 +59,7 @@ import {
     setCpuTapeSource,
     setCpuProgress,
     setCompileFailed,
+    renderImage,
 } from "./render/viewer.js";
 import {
     initEditor,
@@ -1170,7 +1171,11 @@ if (host.editable) initExportPanel({
     onSaveTapeJson: () => saveTape("json"),
     onExportPage: exportPage,
     onExportAudio: exportAudio,
+    onRenderImage: renderImage,
 });
+// A page that compiles nothing meshes nothing, but it path traces its view like any other: its
+// Export panel offers Image (PNG) alone.
+else initExportPanel({ getWorldExtent, onRenderImage: renderImage });
 
 // The browser's meshers are loaded only for a host that can feed one of them, and handed to the
 // panels that use them: Export, and Imports for its check that a mesh is manifold.

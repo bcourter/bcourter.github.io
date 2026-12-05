@@ -5,6 +5,9 @@
 // Samples go to the GPU in small batches, each awaited before the next, and
 // a batch's size adapts to hold it near BATCH_TARGET_MS. The viewer shares
 // the GPU, so short batches are what keep it responsive while this runs.
+// After each batch the worker reads how many of the tile's pixels have
+// settled (adaptive sampling, gsl-render-job.js); when all have, the tile is
+// done and its remaining samples count as done.
 //
 // Messages out: {type: "progress", done, total}, {type: "done", blob},
 // {type: "error", message}.
@@ -44,6 +47,8 @@ async function run(job) {
     { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: "uniform", hasDynamicOffset: true } },
     { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
     { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
+    { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
+    { binding: 4, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
   ];
   const resources = [];
   for (const t of job.textures) {
@@ -77,12 +82,17 @@ async function run(job) {
   const accum = device.createBuffer({ size: TILE * TILE * 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
   const pixels = device.createBuffer({ size: TILE * TILE * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
   const readback = device.createBuffer({ size: TILE * TILE * 4, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+  const stats = device.createBuffer({ size: TILE * TILE * 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+  const settled = device.createBuffer({ size: 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
+  const settledRead = device.createBuffer({ size: 4, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
   const bindGroup = device.createBindGroup({
     layout,
     entries: [
       { binding: 0, resource: { buffer: frames, size: 32 } },
       { binding: 1, resource: { buffer: accum } },
       { binding: 2, resource: { buffer: pixels } },
+      { binding: 3, resource: { buffer: stats } },
+      { binding: 4, resource: { buffer: settled } },
       ...resources,
     ],
   });
@@ -110,6 +120,8 @@ async function run(job) {
     {
       const enc = device.createCommandEncoder();
       enc.clearBuffer(accum);
+      enc.clearBuffer(stats);
+      enc.clearBuffer(settled);
       device.queue.submit([enc.finish()]);
     }
     for (let s = 0; s < samples;) {
@@ -124,14 +136,22 @@ async function run(job) {
         pass.dispatchWorkgroups(groups[0], groups[1]);
         pass.end();
       }
+      enc.copyBufferToBuffer(settled, 0, settledRead, 0, 4);
       const t0 = performance.now();
       device.queue.submit([enc.finish()]);
-      await device.queue.onSubmittedWorkDone();
+      await settledRead.mapAsync(GPUMapMode.READ);
+      const settledCount = new Uint32Array(settledRead.getMappedRange())[0];
+      settledRead.unmap();
       if (lost) throw new Error("render worker: " + lost);
       const ms = performance.now() - t0;
       batch = Math.max(1, Math.min(MAX_BATCH, Math.round(n * BATCH_TARGET_MS / Math.max(ms, 0.5))));
       s += n;
       done += n;
+      // Every pixel of the tile has settled: the rest of its samples are done.
+      if (settledCount >= w * h) {
+        done += samples - s;
+        s = samples;
+      }
       const now = performance.now();
       if (now - lastReport > 100) {
         lastReport = now;

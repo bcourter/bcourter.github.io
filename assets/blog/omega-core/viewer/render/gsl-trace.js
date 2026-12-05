@@ -67,7 +67,7 @@ export const traceFlagsU = uniform(new THREE.Vector4(1, BACK_FACE_DIM, 0, 0));
 // fraction of the focus distance.
 export const LENS_RADIUS_AT_FULL = 0.02;
 
-// How many samples "Render image" accumulates.
+// How many samples the exported image (Image (PNG)) accumulates.
 export const FINAL_RENDER_SAMPLES = 1024;
 
 // How many path-traced samples the standard frame counts as at the head of

@@ -6,12 +6,12 @@ import { LineSegments2 } from "three/addons/lines/webgpu/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
 import { GslUiControls } from "./gsl-ui.js";
 import { OrthoViewHelper, ViewCameraRig, bindFieldOfView } from "./ortho-view-helper.js";
-import { DRAFT_SCALE, FrameRateMeter, MotionTracker, withDraftKnobs, bindTierButtons, getMovingTier, getRestTier, getRestDevice, setDrawnBy, setDrawStatus, getAperture, bindRenderControls, showRenderProgress, getImageScale } from "./gsl-render-tier.js";
+import { DRAFT_SCALE, FrameRateMeter, MotionTracker, withDraftKnobs, bindTierButtons, getMovingTier, getRestTier, getRestDevice, setDrawnBy, setDrawStatus, getAperture, bindRenderControls } from "./gsl-render-tier.js";
 import { FrameGovernor, FLOOR_FPS } from "./gsl-frame-governor.js";
 import { SIMPLE, srgbToLinear, simpleRay } from "./gsl-simple.js";
 import { fidgetGpuFrame } from "./fidget-gpu.js";
 import { traceKnobsU, lensKnobsU, traceFlagsU, TRACE_STANDARD_WEIGHT, LENS_RADIUS_AT_FULL, FINAL_RENDER_SAMPLES } from "./gsl-trace.js";
-import { buildRenderJob, RenderJob } from "./gsl-render-job.js";
+import { buildRenderJob, RenderJob, resolveSumToPng } from "./gsl-render-job.js";
 import { showNotification } from "../ui/notification.js";
 import { buildRenderGraph, gsl_shape, gsl_material, gsl_fieldFilterNode } from "./gsl-render-graph.js";
 import { GSL_SHADING_WGSL, GSL_MATERIAL_STRUCT_WGSL, shadingKnobsU, glassKnobsU, surfaceKnobsU, renderKnobsU, BACK_FACE_DIM, onShadingChange, srgbEncode, detailKnobsU, detailKnobs2U } from "./gsl-shading.js";
@@ -71,10 +71,10 @@ let accumN = 0;
 let accumDirty = true;
 let accumRunning = false;
 let traceAvailable = false;
-// The progressive pass as a Render image job snapshots it: the wgslFn and
+// The progressive pass as an image export job snapshots it: the wgslFn and
 // the TSL nodes it is called with. null when there is no such pass.
 let ptJobSource = null;
-// A running Render image (gsl-render-job.js), or null.
+// A running image export (gsl-render-job.js), or null.
 let renderJob = null;
 // The Simple tier's pass (gsl-simple.js), drawn in place of the standard one.
 let simpleScene;
@@ -98,6 +98,140 @@ let cpuShowing = false;
 let cpuStale = false;
 let cpuTexture = null;
 let cpuFailedFor = null;
+
+// Without a GPU: gpuMissing is why the viewer cannot draw with WebGPU (no
+// WebGPU in this browser, no adapter, a device that would not start, or one
+// lost while drawing), or null while it can. Without one, the CPU device draws
+// every frame -- the server's lit renderer, from the viewer's camera -- onto
+// fallbackCanvas, a 2D canvas over the renderer's, which still takes the
+// pointer for the orbit controls and the pickers. fallbackFrame is the frame on
+// show in the shape target's encoding (encodeLitFrame), which the pickers read
+// in place of the shape target. Sections, imported meshes, the grid and the
+// handles are drawn by the GPU only.
+let gpuMissing = null;
+let gpuLost = false;
+let fallbackCanvas = null;
+let fallbackFrame = null;
+// The CPU frames drawn without a GPU are no larger than this at rest, and this
+// while the view moves (a share of the shape target's size, kept in proportion):
+// each costs the server's renderer time in proportion to its pixels.
+const FALLBACK_REST_PIXELS = 250000;
+const FALLBACK_MOVING_PIXELS = 20000;
+
+// fallbackSize is the size of the CPU frame to draw without a GPU: the shape
+// target's, scaled down to the cap for whether the view moves.
+function fallbackSize() {
+  const cap = motion.moving || !animPaused ? FALLBACK_MOVING_PIXELS : FALLBACK_REST_PIXELS;
+  const w = shapeTarget.width, h = shapeTarget.height;
+  const s = Math.min(1, Math.sqrt(cap / (w * h)));
+  return { width: Math.max(1, Math.round(w * s)), height: Math.max(1, Math.round(h * s)) };
+}
+
+// readShapePixel is the shape target's pixel (x, y) from the top left, as
+// [r, g, b, a] with the return and depth in a: read back from the GPU, or
+// without one from the CPU frame on show, scaled to its size (all 0 with none,
+// or with one for a view the camera has left).
+async function readShapePixel(x, y) {
+  if (!gpuMissing) return renderer.readRenderTargetPixelsAsync(shapeTarget, x, y, 1, 1);
+  const f = fallbackFrame;
+  if (!f || cpuStale || !cpuShowing) return [0, 0, 0, 0];
+  const fx = Math.min(f.width - 1, Math.floor((x * f.width) / shapeTarget.width));
+  const fy = Math.min(f.height - 1, Math.floor((y * f.height) / shapeTarget.height));
+  const i = 4 * (fy * f.width + fx);
+  return f.data.slice(i, i + 4);
+}
+
+// The GPU problem shown over the view: why, what is drawn instead, and what
+// still works.
+function showGpuMissing(reason, lost) {
+  let note = container.querySelector(".gpu-missing");
+  if (!note) {
+    note = document.createElement("div");
+    note.className = "gpu-missing";
+    note.setAttribute("role", "status");
+    container.appendChild(note);
+  }
+  const said = reason.replace(/\.+$/, "");
+  const why = lost
+    ? `The GPU stopped drawing (${said}). A document whose shader runs long can trip the system's GPU watchdog.`
+    : `This browser cannot draw the model with WebGPU (${said}).`;
+  const instead = cpuFrameSource
+    ? lost
+      ? " The view is drawn on the server's CPU until the page is reloaded: each frame takes a moment, and sections, imported meshes and the grid are not shown."
+      : " The view is drawn on the server's CPU instead: each frame takes a moment, and sections, imported meshes and the grid are not shown."
+    : " This page has no server to draw it on; the code and the docs still work.";
+  const where = lost ? "" : " A recent Chrome, Edge or Safari with WebGPU on (chrome://gpu says) draws it live.";
+  note.replaceChildren();
+  const text = document.createElement("span");
+  text.textContent = why + instead + where;
+  const close = document.createElement("button");
+  close.type = "button";
+  close.textContent = "×";
+  close.title = "Dismiss";
+  close.addEventListener("click", () => note.remove());
+  note.append(text, close);
+}
+
+// goWithoutGpu has the CPU device draw every frame from now on, for reason
+// (lost: the GPU stopped drawing after it had started).
+function goWithoutGpu(reason, lost = false) {
+  if (gpuMissing) return;
+  gpuMissing = reason;
+  gpuLost = lost;
+  console.warn(`[render] drawing without a GPU: ${reason}`);
+  if (!fallbackCanvas) {
+    fallbackCanvas = document.createElement("canvas");
+    fallbackCanvas.className = "gpu-fallback";
+    container.appendChild(fallbackCanvas);
+  }
+  sizeFallbackCanvas();
+  cpuFailedFor = null;
+  showGpuMissing(reason, lost);
+  scheduleRender();
+}
+
+// sizeFallbackCanvas matches the 2D canvas to the view, at the screen's pixels.
+function sizeFallbackCanvas() {
+  if (!fallbackCanvas) return;
+  const w = Math.max(1, Math.floor(container.clientWidth * window.devicePixelRatio));
+  const h = Math.max(1, Math.floor(container.clientHeight * window.devicePixelRatio));
+  if (fallbackCanvas.width !== w || fallbackCanvas.height !== h) {
+    fallbackCanvas.width = w;
+    fallbackCanvas.height = h;
+    paintFallback();
+  }
+}
+
+// paintFallback draws the CPU frame on show onto the 2D canvas, stretched to
+// the view: its colour encoded as sRGB, the background where it hits nothing.
+function paintFallback() {
+  const f = fallbackFrame;
+  const ctx = fallbackCanvas?.getContext("2d");
+  if (!ctx) return;
+  if (!f) {
+    ctx.fillStyle = `#${BG_COLOR.getHexString()}`;
+    ctx.fillRect(0, 0, fallbackCanvas.width, fallbackCanvas.height);
+    return;
+  }
+  const image = new ImageData(f.width, f.height);
+  const bg = [BG_COLOR.r, BG_COLOR.g, BG_COLOR.b].map((c) => Math.round(linearToSrgb(c) * 255));
+  for (let i = 0; i < f.width * f.height; i++) {
+    const hit = f.data[4 * i + 3] > 0;
+    for (let k = 0; k < 3; k++) {
+      image.data[4 * i + k] = hit ? Math.round(Math.min(Math.max(linearToSrgb(f.data[4 * i + k]), 0), 1) * 255) : bg[k];
+    }
+    image.data[4 * i + 3] = 255;
+  }
+  const frame = new OffscreenCanvas(f.width, f.height);
+  frame.getContext("2d").putImageData(image, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(frame, 0, 0, fallbackCanvas.width, fallbackCanvas.height);
+}
+
+// linearToSrgb encodes one linear channel for the screen, as the composite does.
+function linearToSrgb(c) {
+  return c <= 0.0031308 ? 12.92 * c : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
+}
 
 // fidgetOnly: the "Fidget only" device is chosen and applies (not Progressive,
 // which only the GPU draws): the GPU draws no shapes, and fidget's frame is all
@@ -1387,6 +1521,10 @@ function passBuilt(pass, cam) {
 // false draws without the progressive sum, for a view other than the one
 // the sum was made from (captureSceneViews).
 function render(allowDraft = false, useAccum = true) {
+  if (gpuMissing) {
+    renderWithoutGpu();
+    return;
+  }
   frameRate.frame();
   if (accumDirty) {
     accumDirty = false;
@@ -1488,6 +1626,22 @@ function render(allowDraft = false, useAccum = true) {
   }
 }
 
+// renderWithoutGpu is render without a GPU: the camera's uniforms are worked
+// out as for a GPU frame, and the CPU device is asked for the frame. What
+// changed makes the frame on show stale; it stays up until the next lands.
+function renderWithoutGpu() {
+  if (accumDirty) {
+    accumDirty = false;
+    accumN = 0;
+    cpuJob++;
+    cpuStale = true;
+  }
+  timeU.value = getAnimTime();
+  updateCameraUniforms();
+  updatePartView();
+  startCpu();
+}
+
 // ── The CPU and Fidget devices ──
 
 // setCpuFrameSource gives the CPU its frames: fn(request) resolves with the
@@ -1499,6 +1653,12 @@ function render(allowDraft = false, useAccum = true) {
 // hit (0 for none) and the depth.
 export function setCpuFrameSource(fn) {
   cpuFrameSource = fn;
+  // The note on a missing GPU says whether a server draws instead, which is
+  // known only now: the viewer starts before main.js gives it the source.
+  if (gpuMissing) {
+    showGpuMissing(gpuMissing, gpuLost);
+    scheduleRender();
+  }
 }
 
 // setCpuTapeSource gives the Fidget device its tape: fn() resolves with the
@@ -1513,6 +1673,8 @@ export function setCpuTapeSource(fn) {
 // from, and nothing moves or animates ("Fidget only" asks while the view moves
 // too: the GPU has no frame to show meanwhile).
 function cpuWanted() {
+  // Without a GPU the CPU draws every frame, moving or not, whatever is chosen.
+  if (gpuMissing) return !!cpuFrameSource && !renderDisabled && cpuFailedFor !== currentWGSL;
   const device = getRestDevice();
   const source = device === "cpu" ? cpuFrameSource : device.startsWith("fidget") ? cpuTapeSource : null;
   return getRestTier() !== "progressive" && !!source
@@ -1613,7 +1775,8 @@ function encodeLitFrame(frame, snap, out) {
 // since; a change while it runs asks again for the new view.
 async function startCpu() {
   // Past the cap no CPU frame is asked for; say why where one would be drawn.
-  if (cpuTooBig()) {
+  // Without a GPU the frame is drawn smaller instead (fallbackSize).
+  if (!gpuMissing && cpuTooBig()) {
     if (cpuWanted()) noteCpuTooBig();
     return;
   }
@@ -1622,12 +1785,13 @@ async function startCpu() {
   cpuRunning = true;
   const job = cpuJob;
   const wgsl = currentWGSL;
-  const fidget = getRestDevice().startsWith("fidget");
+  const fidget = !gpuMissing && getRestDevice().startsWith("fidget");
   startDrawClock(fidget ? "Fidget" : "CPU", job);
   try {
-    const snap = cpuSnapshot();
+    const snap = gpuMissing ? { ...cpuSnapshot(), ...fallbackSize() } : cpuSnapshot();
     const { width, height, cam } = snap;
-    const mode = getRestTier();
+    // Progressive is the GPU's alone; without one, the standard frame stands in.
+    const mode = gpuMissing && getRestTier() === "progressive" ? "standard" : getRestTier();
     const colors = mode === "simple" ? schematicColors() : viewerColors();
     const t0 = performance.now();
     // Fidget draws in this page, from the tape, lit as the standard frame is
@@ -1646,7 +1810,17 @@ async function startCpu() {
     console.log(`[${fidget ? "fidget" : "cpu"}] ${fidget ? "fidget-wgpu" : mode} ${width}x${height} frame in ${Math.round(performance.now() - t0)} ms`);
     // "Fidget only" shows a frame that finished after the view moved on, too:
     // it is newer than what is up, and the GPU has nothing to show instead.
-    if (job === cpuJob || fidgetOnly()) {
+    // Without a GPU a frame for a view since left is shown too, as with "Fidget
+    // only": it is newer than what is up, and there is nothing else to show.
+    if (gpuMissing) {
+      if (frame.width !== width || frame.height !== height) throw new Error(`the server drew ${frame.width}x${frame.height}, not ${width}x${height}`);
+      const data = new Float32Array(width * height * 4);
+      encodeLitFrame(frame, snap, data);
+      fallbackFrame = { width, height, data };
+      paintFallback();
+      showCpuFrame(true, "cpu");
+      cpuStale = job !== cpuJob;
+    } else if (job === cpuJob || fidgetOnly()) {
       if (frame.width !== width || frame.height !== height) throw new Error(`the ${fidget ? "Fidget" : "server"} drew ${frame.width}x${frame.height}, not ${width}x${height}`);
       if (!cpuTexture || cpuTexture.image.width !== width || cpuTexture.image.height !== height) {
         cpuTexture?.dispose();
@@ -1791,19 +1965,64 @@ function updateLens() {
   lensKnobsU.value.set(radius, focus, 0, 0);
 }
 
-// startRenderImage path traces the current view in a worker at the Render
-// panel's size and downloads it as a PNG with a transparent background. The
-// job is a snapshot (gsl-render-job.js), so the view can move and the
-// program recompile while it runs. Pressed again, it cancels.
-function startRenderImage() {
+function downloadPng(blob) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "render.png";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+// progressiveFinished says whether the Progressive tier's sum is done: the
+// tier is chosen, the sum has reached its cap and is not being started over,
+// and it is the size of the view.
+function progressiveFinished() {
+  const target = accumTargets[accumIdx];
+  return getRestTier() === "progressive" && !accumDirty && accumN >= traceKnobsU.value.z
+    && !!target && target.width === renderer.domElement.width && target.height === renderer.domElement.height;
+}
+
+// A 1× image being read back from the Progressive sum.
+let readingProgressive = false;
+
+// renderImage path traces the current view in a worker at scale times its
+// size and downloads it as a PNG with a transparent background: the Export
+// panel's Image (PNG). The job is a snapshot (gsl-render-job.js), so the view
+// can move and the program recompile while it runs. Called while one runs, it
+// cancels it. onProgress gets the share done, then null when the job ends.
+//
+// A 1× image of a view Progressive has finished is that sum, read back and
+// resolved as the job resolves its own: the same pass, at the cap's samples.
+// A larger image takes FINAL_RENDER_SAMPLES / scale² samples a pixel, so each
+// pixel of the view gets as many as at 1× and the job costs about the same.
+export function renderImage(scale, onProgress = () => {}) {
   if (renderJob) {
     renderJob.cancel();
     renderJob = null;
-    showRenderProgress(null);
+    onProgress(null);
     return;
   }
-  if (!ptJobSource) return;
-  const scale = getImageScale();
+  if (gpuMissing) {
+    showNotification(true, `Render image path traces on the GPU, and this page has none (${gpuMissing}).`);
+    return;
+  }
+  if (readingProgressive || !ptJobSource) return;
+  if (scale === 1 && progressiveFinished()) {
+    readingProgressive = true;
+    onProgress(0);
+    const target = accumTargets[accumIdx];
+    const { width, height } = target;
+    renderer.readRenderTargetPixelsAsync(target, 0, 0, width, height)
+      .then((sum) => resolveSumToPng(sum, accumN, width, height))
+      .then(downloadPng)
+      .catch((e) => showNotification(true, `Image export failed: ${e?.message || e}`))
+      .finally(() => {
+        readingProgressive = false;
+        onProgress(null);
+      });
+    return;
+  }
   const width = renderer.domElement.width * scale;
   const height = renderer.domElement.height * scale;
   updateCameraUniforms();
@@ -1816,31 +2035,26 @@ function startRenderImage() {
       overrides: { pixelScale: pixelScaleU.value * renderer.domElement.height / height },
       width,
       height,
-      samples: FINAL_RENDER_SAMPLES,
+      samples: Math.max(1, Math.round(FINAL_RENDER_SAMPLES / (scale * scale))),
     });
   } catch (e) {
-    showNotification(true, `Render image: ${e.message}`);
+    showNotification(true, `Image export: ${e.message}`);
     return;
   }
   const finish = () => {
     renderJob = null;
-    showRenderProgress(null);
+    onProgress(null);
   };
-  showRenderProgress(0);
+  onProgress(0);
   renderJob = new RenderJob(job, {
-    onProgress: (done, total) => showRenderProgress(done / total),
+    onProgress: (done, total) => onProgress(done / total),
     onDone: (blob) => {
       finish();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = "render.png";
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      downloadPng(blob);
     },
     onError: (message) => {
       finish();
-      showNotification(true, `Render image failed: ${message}`);
+      showNotification(true, `Image export failed: ${message}`);
     },
   });
 }
@@ -1895,6 +2109,11 @@ function progressiveStep() {
 // ── Renderer init ──
 
 renderer = new THREE.WebGPURenderer({ antialias: true });
+// three.js falls back to a WebGL 2 backend when WebGPU will not start, but the
+// viewer's passes are WGSL and its error handling reads the WebGPU device, so a
+// WebGL frame would never come: without WebGPU, init fails and the CPU device
+// draws instead (goWithoutGpu).
+renderer._getFallback = null;
 renderer.setPixelRatio(effectivePixelRatio());
 renderer.setSize(container.clientWidth, container.clientHeight);
 
@@ -2276,16 +2495,39 @@ function rebuildComposite() {
 
 container.appendChild(renderer.domElement);
 
-await renderer.init();
+// startGpu starts the renderer on WebGPU, and answers why it could not, or null.
+async function startGpu() {
+  if (!navigator.gpu) return "it has no WebGPU";
+  try {
+    await renderer.init();
+  } catch (err) {
+    return /adapter/i.test(err?.message ?? "")
+      ? "no GPU adapter: the browser may have turned WebGPU off for this GPU"
+      : `WebGPU would not start: ${err?.message ?? err}`;
+  }
+  if (!renderer.backend?.isWebGPUBackend || !renderer.backend.device) return "WebGPU would not start";
+  return null;
+}
+const gpuProblem = await startGpu();
 
 // Re-sync renderer size after init (canvas may have reflowed when appended)
 renderer.setPixelRatio(effectivePixelRatio());
 renderer.setSize(container.clientWidth, container.clientHeight);
 initComposite();
 
+if (gpuProblem) {
+  goWithoutGpu(gpuProblem);
+} else {
+  watchGpuDevice(renderer.backend.device);
+}
+
+// watchGpuDevice reports what goes wrong on the renderer's device: a shader
+// that does not compile (with its lines), memory run out, an internal failure,
+// and the device lost, after which the CPU draws.
+function watchGpuDevice(device) {
 // Monkey-patch createShaderModule to grab underlying compilation errors
-const origCreateShaderModule = renderer.backend.device.createShaderModule;
-renderer.backend.device.createShaderModule = function (descriptor) {
+const origCreateShaderModule = device.createShaderModule;
+device.createShaderModule = function (descriptor) {
   const module = origCreateShaderModule.apply(this, arguments);
   module.getCompilationInfo().then((info) => {
     const errors = info.messages.filter((m) => m.type === "error");
@@ -2315,20 +2557,36 @@ renderer.backend.device.createShaderModule = function (descriptor) {
   return module;
 };
 
-renderer.backend.device.addEventListener("uncapturederror", (event) => {
+device.addEventListener("uncapturederror", (event) => {
   renderDisabled = true;
   let message = event.error.message;
-  if (renderErrMsg != "") {
+  // A validation error is the shader's, as it always was; memory run out and
+  // an internal failure are the GPU's, and say so.
+  let title = "WGSL compilation errors:\n";
+  if (typeof GPUOutOfMemoryError !== "undefined" && event.error instanceof GPUOutOfMemoryError) {
+    title = "The GPU ran out of memory drawing this document:\n";
+  } else if (typeof GPUInternalError !== "undefined" && event.error instanceof GPUInternalError) {
+    title = "The GPU failed drawing this document:\n";
+  } else if (renderErrMsg != "") {
     message = renderErrMsg;
   }
   setTimeout(() => {
     eventManager.dispatchEvent("error", {
-      message: "WGSL compilation errors:\n" + message,
+      message: title + message,
       // Pass currentWGSL to ensure it's treated as a renderer error and can be overwritten
       wgsl: currentWGSL,
     });
   }, 100);
 });
+
+// A device lost for any reason but being destroyed is the GPU stopping under
+// the page (a driver reset, the system's watchdog on a long shader, sleep):
+// nothing the GPU draws shows from then on, so the CPU takes over.
+device.lost.then((info) => {
+  if (info.reason === "destroyed") return;
+  goWithoutGpu(info.message || "the device was lost", true);
+});
+}
 
 controls = new OrbitControls(camera, renderer.domElement);
 controls.minDistance = 0.1;
@@ -2379,6 +2637,7 @@ function handleResize() {
   cameraRig?.resize();
   renderer.setSize(w, h);
   rebuildComposite();
+  sizeFallbackCanvas();
   scheduleRender();
 }
 new ResizeObserver(handleResize).observe(container);
@@ -2437,7 +2696,6 @@ const focusToolButton = bindRenderControls({
   onFocusTool: (on) => {
     focusToolOn = on;
   },
-  onRenderImage: startRenderImage,
   onShadows: (on) => {
     // Standard has no shadows to switch, and its occlusion has a switch of
     // its own, below.
@@ -2522,13 +2780,7 @@ renderer.domElement.addEventListener("click", async (event) => {
   const coords = getPixelCoords(event);
   if (!coords) return;
 
-  const pixelBuffer = await renderer.readRenderTargetPixelsAsync(
-    shapeTarget,
-    coords.x,
-    coords.y,
-    1,
-    1,
-  );
+  const pixelBuffer = await readShapePixel(coords.x, coords.y);
   const shapeIndex = Math.floor(pixelBuffer[3]);
 
   eventManager.dispatchEvent("shape/picked", { shapeIndex });
@@ -2549,13 +2801,7 @@ renderer.domElement.addEventListener("mousemove", async (event) => {
     return;
   }
 
-  const pixelBuffer = await renderer.readRenderTargetPixelsAsync(
-    shapeTarget,
-    coords.x,
-    coords.y,
-    1,
-    1,
-  );
+  const pixelBuffer = await readShapePixel(coords.x, coords.y);
   const shapeIndex = Math.floor(pixelBuffer[3]);
 
   const prevHovered = hoveredShapeVec.x;
@@ -2797,6 +3043,8 @@ export function setSectionOpacity(opacity) {
 
 export function captureScene() {
   if (renderDisabled) return null;
+  // Without a GPU the picture is the CPU frame on show, if there is one.
+  if (gpuMissing) return fallbackFrame ? fallbackCanvas.toDataURL("image/png") : null;
   // Re-render so the canvas has current content
   // (WebGPU clears the canvas buffer after presentation)
   render();
@@ -2811,7 +3059,8 @@ export function captureScene() {
 // three +y is GSL up. Returns { top, front, right, iso } as PNG data
 // URLs, or null while rendering is disabled.
 export function captureSceneViews() {
-  if (renderDisabled) return null;
+  // The four views are drawn on the GPU in one turn; without one there are none.
+  if (renderDisabled || gpuMissing) return null;
   const savedPos = camera.position.clone();
   const savedQuat = camera.quaternion.clone();
   const savedUp = camera.up.clone();
@@ -2842,9 +3091,9 @@ export function captureSceneViews() {
 }
 
 function setShaderGrayscaleFilter(enable) {
-  renderer.domElement.style.filter = enable
-    ? "grayscale(100%) opacity(0.5)"
-    : "";
+  for (const el of [renderer.domElement, fallbackCanvas]) {
+    if (el) el.style.filter = enable ? "grayscale(100%) opacity(0.5)" : "";
+  }
 }
 function getElapsedMs() {
     if (animPaused) {
@@ -3338,9 +3587,7 @@ export async function pickWorldPoint(event) {
   let sdfPoint = null;
   let sdfDist = Infinity;
   if (shapeTarget) {
-    const pixelBuffer = await renderer.readRenderTargetPixelsAsync(
-      shapeTarget, coords.x, coords.y, 1, 1,
-    );
+    const pixelBuffer = await readShapePixel(coords.x, coords.y);
     const alpha = pixelBuffer[3];
     const shapeIndex = Math.floor(alpha);
     if (shapeIndex > 0) {
@@ -3417,7 +3664,7 @@ export async function pickWorldPointNormal(event) {
     // pickWorldPoint), or null when the pixel holds no shape.
     const reconstruct = async (px, py) => {
       if (px < 0 || py < 0 || px >= W || py >= H) return null;
-      const buf = await renderer.readRenderTargetPixelsAsync(shapeTarget, px, py, 1, 1);
+      const buf = await readShapePixel(px, py);
       const alpha = buf[3];
       const shapeIndex = Math.floor(alpha);
       if (shapeIndex <= 0) return null;

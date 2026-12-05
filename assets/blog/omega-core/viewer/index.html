@@ -146,14 +146,6 @@
                                     <div id="btn-render-focus" class="btn-icon" title="Focus: click a point on the model to focus on it (until then, the orbit pivot)"><img src="icons/crosshair.svg" alt="Focus"></div>
                                 </div>
                                 <div class="field-panel-row">
-                                    <div id="btn-render-image" class="btn-light" title="Path trace this view to 1024 samples in the background and download it as a PNG with a transparent background; press again to cancel">Render image</div>
-                                    <div class="resolution-controls" role="group" aria-label="Render image size">
-                                        <button class="resolution-btn active" type="button" data-image-scale="1" aria-pressed="true" title="The image is the size of the view">1&times;</button>
-                                        <button class="resolution-btn" type="button" data-image-scale="2" aria-pressed="false" title="Twice the view's width and height">2&times;</button>
-                                        <button class="resolution-btn" type="button" data-image-scale="4" aria-pressed="false" title="Four times the view's width and height">4&times;</button>
-                                    </div>
-                                </div>
-                                <div class="field-panel-row">
                                     <label>Frame rate</label>
                                     <span id="render-fps" title="Frames drawn in the last second; the viewer draws only when something changes, so at rest it is idle">Idle</span>
                                     <span id="render-progress" title="How much of the progressive sum is done"></span>
@@ -228,8 +220,8 @@
                                         <span id="env-azimuth-label" class="field-panel-label">0&deg;</span>
                                     </div>
                                     <div class="chip-row" role="group" aria-label="Render switches">
-                                        <button class="render-chip active" type="button" id="chip-shadows" aria-pressed="true" data-on="Shadows on" data-off="Shadows off" title="Shadows: each light casts shadows in Progressive and Render image. Off, there are none (bounce light still darkens corners)">Shadows on</button>
-                                        <button class="render-chip active" type="button" id="chip-occlusion" aria-pressed="true" data-on="Occlusion on" data-off="Occlusion off" title="Occlusion: Standard and Color darken creases and corners by marching the field out along each surface normal. Not drawn while the view moves; Progressive and Render image take occlusion from bounce light instead">Occlusion on</button>
+                                        <button class="render-chip active" type="button" id="chip-shadows" aria-pressed="true" data-on="Shadows on" data-off="Shadows off" title="Shadows: each light casts shadows in Progressive and the exported image. Off, there are none (bounce light still darkens corners)">Shadows on</button>
+                                        <button class="render-chip active" type="button" id="chip-occlusion" aria-pressed="true" data-on="Occlusion on" data-off="Occlusion off" title="Occlusion: Standard and Color darken creases and corners by marching the field out along each surface normal. Not drawn while the view moves; Progressive and the exported image take occlusion from bounce light instead">Occlusion on</button>
                                         <button class="render-chip active" type="button" id="chip-back-faces" aria-pressed="true" data-on="Back faces dim" data-off="Back faces full" title="Back faces: every tier draws a surface seen from behind, such as the inside of a part cut open, at 25% brightness when dim and as brightly as a front face when full">Back faces dim</button>
                                     </div>
                                 </details>

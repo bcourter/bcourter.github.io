@@ -316,13 +316,6 @@ export function bindTierButtons(onChange) {
   sync();
 }
 
-// The Render image size, as a multiple of the view's.
-let imageScale = 1;
-
-export function getImageScale() {
-  return imageScale;
-}
-
 // The Depth of field slider, in [0, 1]; 0 is off. The path tracer focuses on
 // the point the Focus tool picked, or on the orbit pivot until one is.
 let aperture = 0;
@@ -347,11 +340,10 @@ function bindChip(id, onChange) {
 }
 
 // bindRenderControls wires the Render panel's Depth of field slider, its
-// Focus tool, its Render image button and the image size beside it, and its
-// switch chips (Shadows, Occlusion, Back faces, Relief, Fine relief) and Normals:
+// Focus tool, and its switch chips (Shadows, Occlusion, Back faces, Relief,
+// Fine relief) and Normals. The image is the Export panel's (Image (PNG)):
 //   onAperture()        the slider moved
 //   onFocusTool(on)     the Focus tool was switched on or off
-//   onRenderImage()     the button was pressed
 //   onShadows(on)       Shadows was switched on or off
 //   onOcclusion(on)     Occlusion was switched on or off
 //   onBackFaces(dim)    Back faces was set to dim (true) or full (false)
@@ -359,7 +351,7 @@ function bindChip(id, onChange) {
 // Relief, Fine relief and Pixel filter need no callback: they set the
 // surface knobs through setShading, whose listeners re-render every viewer.
 // The tool button is returned so the viewer can switch it off after a pick.
-export function bindRenderControls({ onAperture, onFocusTool, onRenderImage, onShadows, onOcclusion, onBackFaces, onNormals }) {
+export function bindRenderControls({ onAperture, onFocusTool, onShadows, onOcclusion, onBackFaces, onNormals }) {
   const slider = document.getElementById("render-aperture");
   const label = document.getElementById("render-aperture-label");
   slider?.addEventListener("input", () => {
@@ -373,7 +365,6 @@ export function bindRenderControls({ onAperture, onFocusTool, onRenderImage, onS
     focusBtn.classList.toggle("active", on);
     onFocusTool(on);
   });
-  document.getElementById("btn-render-image")?.addEventListener("click", onRenderImage);
   bindChip("chip-shadows", onShadows);
   bindChip("chip-occlusion", onOcclusion);
   bindChip("chip-back-faces", onBackFaces);
@@ -422,26 +413,7 @@ export function bindRenderControls({ onAperture, onFocusTool, onRenderImage, onS
       onNormals?.(b.dataset.normals === "analytic");
     });
   });
-  const scales = document.querySelectorAll("[data-image-scale]");
-  scales.forEach((b) => {
-    b.addEventListener("click", () => {
-      imageScale = Number(b.dataset.imageScale);
-      scales.forEach((o) => {
-        o.classList.toggle("active", o === b);
-        o.setAttribute("aria-pressed", o === b);
-      });
-    });
-  });
   return focusBtn;
-}
-
-// showRenderProgress puts a running Render image's progress, a fraction, on
-// its button, which cancels the job while it runs; null puts the label back.
-export function showRenderProgress(fraction) {
-  const b = document.getElementById("btn-render-image");
-  if (!b) return;
-  b.textContent = fraction == null ? "Render image" : `Cancel (${Math.floor(fraction * 100)}%)`;
-  b.classList.toggle("active", fraction != null);
 }
 
 // FrameRateMeter reports how fast the viewer draws, in the Render panel's

@@ -1,13 +1,24 @@
+
+
 @scene(320, 20)
-@duration(10.0)
+@duration(16.0)
+@caption("1st Gear", 0.0, 2.0)
+@caption("Neutral", 2.0, 4.0)
+@caption("2nd Gear", 4.0, 6.0)
+@caption("3rd Gear", 6.0, 8.0)
+@caption("4th Gear", 8.0, 10.0)
+@caption("3rd Gear", 10.0, 12.0)
+@caption("2nd Gear", 12.0, 14.0)
+@caption("Neutral", 14.0, 16.0)
 //asysto
 
 // Harley-style 4-speed constant-mesh gearbox, millimetres.
 // Shafts run along X: mainshaft above, countershaft cluster 60 mm below,
 // shift fork rod and shift drum on top. The case splits on the plane x = 0.
-// Press play: over the ten-second loop the shift drum turns through 1st,
-// neutral, 2nd, 3rd and 4th and back down, its cam grooves push the forks,
-// and the forks slide the dog rings into each gear's face dogs.
+// Press play: over the sixteen-second loop the shift drum steps every two
+// seconds through 1st, neutral, 2nd, 3rd and 4th and back down, its cam grooves
+// push the forks, the forks slide the dog rings into each gear's face dogs,
+// and the constant-mesh gear train turns at each engaged ratio.
 
 // ---------------------------------------------------------------- parameters
 gearModule = 2.5;
@@ -130,65 +141,17 @@ rightDrilled = differenceSharp(right11, remap(fastener.tappedHole(12.0, 12.0), f
 drainPlug = remap(fastener.hexScrew(12.0, 12.0), fastener.seatedAt(drainSeat, vector.dirZ));
 drainWasher = transform.translate(fastener.washer(12.0), drainSeat);
 
-// ------------------------------------------------------------- mainshaft
-// process: turned and ground alloy steel. Clutch thread and spline on the
-// left end, 6-spline tracks for the two dog rings, 6204 seat on the right.
-mainShaftBody = shaft.body([
-  shaft.thread(14.0, 2.0, -146.0, -134.0, shaft.chamferEnd(1.0), shaft.planeEnd()),
-  shaft.spline(6.0, 16.0, 20.0, 4.0, -134.0, -110.0),
-  shaft.diameter(19.96, -110.0, -37.8),
-  shaft.spline(6.0, 21.0, 25.0, 5.0, -37.8, -18.2),
-  shaft.diameter(24.96, -18.2, -4.0),
-  shaft.diameter(32.0, -4.0, 2.0),
-  shaft.diameter(24.96, 2.0, 16.2),
-  shaft.spline(6.0, 21.0, 25.0, 5.0, 16.2, 35.8),
-  shaft.diameter(19.96, 35.8, 56.0),
-  shaft.diameter(seat6204, 56.0, 69.5)
-]);
-mainShaft = alongX(mainShaftBody, mainAxis);
-
-// Main drive gear (4th): 29T on a hollow sleeve that carries the final-drive
-// sprocket spline outside the case and runs in the 6008 bearing.
-driveGearBody = shaft.body([
-  shaft.spline(6.0, 28.0, 32.0, 7.0, -104.0, -82.0),
-  shaft.diameter(35.0, -82.0, -71.0),
-  shaft.diameter(seat6008, -71.0, -56.0),
-  shaft.diameter(46.0, -56.0, -52.0),
-  shaft.gear(29.0, gearModule, pressureAngle, 0.0, -52.0, -38.0, shaft.chamferEnd(0.6), shaft.chamferEnd(0.6), toothBacklash)
-], drill.thru(23.0), drill.thru(23.0));
-mainDriveGear = alongX(unionSharp(driveGearBody, dogLugs(-38.0, -35.5, 0.0)), mainAxis);
-
-// Free gears on the mainshaft, each with face dogs toward its dog ring.
-thirdGearBody = shaft.body([shaft.gear(26.0, gearModule, pressureAngle, 0.0, -18.0, -4.2, shaft.chamferEnd(0.6), shaft.chamferEnd(0.6), toothBacklash)], drill.thru(28.0), drill.thru(28.0));
-thirdGear = alongX(transform.rotateZ(unionSharp(thirdGearBody, dogLugs(-20.5, -18.0, 0.0)), pi / 26.0), mainAxis);
-
-secondGearBody = shaft.body([shaft.gear(22.0, gearModule, pressureAngle, 0.0, 2.2, 16.0, shaft.chamferEnd(0.6), shaft.chamferEnd(0.6), toothBacklash)], drill.thru(28.0), drill.thru(28.0));
-secondGear = alongX(transform.rotateZ(unionSharp(secondGearBody, dogLugs(16.0, 18.5, 0.0)), pi / 22.0), mainAxis);
-
-firstGearBody = shaft.body([shaft.gear(18.0, gearModule, pressureAngle, 0.0, 36.0, 50.0, shaft.chamferEnd(0.6), shaft.chamferEnd(0.6), toothBacklash)], drill.thru(23.0), drill.thru(23.0));
-firstGear = alongX(transform.rotateZ(unionSharp(firstGearBody, dogLugs(33.5, 36.0, 0.0)), pi / 18.0), mainAxis);
-
-// Sliding dog rings: splined to the mainshaft, fork groove round the middle,
-// face dogs both sides. Shown in neutral.
-dogRing(center) {
-  ringBody = shaft.body([
-    shaft.diameter(56.0, center - 4.0, center - 2.0),
-    shaft.diameter(52.0, center - 2.0, center + 2.0),
-    shaft.diameter(56.0, center + 2.0, center + 4.0)
-  ], [drill.thru(21.2), drill.spline(6.0, 25.2, 5.2)], [drill.thru(21.2), drill.spline(6.0, 25.2, 5.2)]);
-  ring = unionSharp(ringBody, dogLugs(center - 6.5, center - 4.0, pi / 3.0), dogLugs(center + 4.0, center + 6.5, pi / 3.0));
-  return ring;
-}
 // ------------------------------------------------------ the shift, in time
-// The drum dwells in each gear, then turns 60 degrees to the next: 1st,
-// neutral, 2nd, 3rd, 4th over the first half of the loop, and back down.
-shiftPeriod = 10.0;
-loopTime = time % shiftPeriod;
-upDown = loopTime < shiftPeriod / 2.0 ? loopTime : shiftPeriod - loopTime;
-gearStep = upDown / (shiftPeriod / 2.0) * 4.0;
-stepFrac = fract(gearStep);
-stepEase = clamp((stepFrac - 0.6) / 0.4, 0.0, 1.0);
-drumStep = floor(gearStep) + stepEase * stepEase * (3.0 - 2.0 * stepEase);
+// Eight 2-second steps: the drum dwells in each gear, then turns 60 degrees
+// at each switchover through 1st, neutral, 2nd, 3rd, 4th and back down.
+shiftPeriod = 16.0;
+stepCount = 8.0;
+loopTime = (time % shiftPeriod) * 0.5;
+stepIdx = floor(loopTime);
+stepProgress = fract(loopTime);
+stepEase = clamp((stepProgress - 0.6) / 0.4, 0.0, 1.0);
+smoothStep = stepEase * stepEase * (3.0 - 2.0 * stepEase);
+drumStep = stepIdx < stepCount / 2.0 ? stepIdx + smoothStep : stepCount - stepIdx - smoothStep;
 // The cam angle under the follower pins: -60 degrees is 1st, 0 neutral, then
 // 2nd, 3rd and 4th at 60, 120 and 180.
 camAngle = (drumStep - 1.0) * pi / 3.0;
@@ -207,8 +170,95 @@ forkShift(plusAngle, minusAngle) {
 highShift = forkShift(2.0 * pi / 3.0, pi);     // + is 3rd, - is 4th
 lowShift = forkShift(0.0 - pi / 3.0, pi / 3.0); // + is 1st, - is 2nd
 
-dogRingHigh = alongX(dogRing(-28.0 + highShift), mainAxis);   // 3rd / 4th
-dogRingLow = alongX(dogRing(26.0 + lowShift), mainAxis);      // 1st / 2nd
+// Slow gear rotation: the input mainshaft turns at a constant rate (one full
+// revolution over the 16-second loop), driving the countershaft cluster and
+// the output sleeve gear (mainDriveGear) at the engaged gear's ratio
+// (pausing in neutral, and matching the input shaft 1:1 in 4th gear).
+mainTurn = -tau * loopTime / stepCount;
+ratio1 = 30.0 / 18.0;
+ratio2 = 26.0 / 22.0;
+ratio3 = 22.0 / 26.0;
+ratio4 = 19.0 / 29.0;
+
+clusterRate1 = 1.0 / ratio1;
+clusterRate2 = 1.0 / ratio2;
+clusterRate3 = 1.0 / ratio3;
+clusterRate4 = 1.0 / ratio4;
+
+turn0 = 0.0;
+turn1 = turn0 + clusterRate1;
+turn2 = turn1;
+turn3 = turn2 + clusterRate2;
+turn4 = turn3 + clusterRate3;
+turn5 = turn4 + clusterRate4;
+turn6 = turn5 + clusterRate3;
+turn7 = turn6 + clusterRate2;
+turn8 = turn7;
+
+clusterTurn = tau / stepCount * (
+  stepIdx < 1.0 ? mix(turn0, turn1, stepProgress) :
+  stepIdx < 2.0 ? mix(turn1, turn2, stepProgress) :
+  stepIdx < 3.0 ? mix(turn2, turn3, stepProgress) :
+  stepIdx < 4.0 ? mix(turn3, turn4, stepProgress) :
+  stepIdx < 5.0 ? mix(turn4, turn5, stepProgress) :
+  stepIdx < 6.0 ? mix(turn5, turn6, stepProgress) :
+  stepIdx < 7.0 ? mix(turn6, turn7, stepProgress) :
+  mix(turn7, turn8, stepProgress)
+);
+
+// ------------------------------------------------------------- mainshaft
+// process: turned and ground alloy steel. Clutch thread and spline on the
+// left end, 6-spline tracks for the two dog rings, 6204 seat on the right.
+mainShaftBody = shaft.body([
+  shaft.thread(14.0, 2.0, -146.0, -134.0, shaft.chamferEnd(1.0), shaft.planeEnd()),
+  shaft.spline(6.0, 16.0, 20.0, 4.0, -134.0, -110.0),
+  shaft.diameter(19.96, -110.0, -37.8),
+  shaft.spline(6.0, 21.0, 25.0, 5.0, -37.8, -18.2),
+  shaft.diameter(24.96, -18.2, -4.0),
+  shaft.diameter(32.0, -4.0, 2.0),
+  shaft.diameter(24.96, 2.0, 16.2),
+  shaft.spline(6.0, 21.0, 25.0, 5.0, 16.2, 35.8),
+  shaft.diameter(19.96, 35.8, 56.0),
+  shaft.diameter(seat6204, 56.0, 69.5)
+]);
+mainShaft = alongX(transform.rotateZ(mainShaftBody, mainTurn), mainAxis);
+
+// Main drive gear (4th): 29T on a hollow sleeve that carries the final-drive
+// sprocket spline outside the case and runs in the 6008 bearing.
+driveGearBody = shaft.body([
+  shaft.spline(6.0, 28.0, 32.0, 7.0, -104.0, -82.0),
+  shaft.diameter(35.0, -82.0, -71.0),
+  shaft.diameter(seat6008, -71.0, -56.0),
+  shaft.diameter(46.0, -56.0, -52.0),
+  shaft.gear(29.0, gearModule, pressureAngle, 0.0, -52.0, -38.0, shaft.chamferEnd(0.6), shaft.chamferEnd(0.6), toothBacklash)
+], drill.thru(23.0), drill.thru(23.0));
+driveTurn = -clusterTurn * ratio4;
+mainDriveGear = alongX(transform.rotateZ(unionSharp(driveGearBody, dogLugs(-38.0, -35.5, 0.0)), driveTurn), mainAxis);
+
+// Free gears on the mainshaft, each with face dogs toward its dog ring.
+thirdGearBody = shaft.body([shaft.gear(26.0, gearModule, pressureAngle, 0.0, -18.0, -4.2, shaft.chamferEnd(0.6), shaft.chamferEnd(0.6), toothBacklash)], drill.thru(28.0), drill.thru(28.0));
+thirdGear = alongX(transform.rotateZ(unionSharp(thirdGearBody, dogLugs(-20.5, -18.0, -pi / 26.0)), pi / 26.0 - clusterTurn * ratio3), mainAxis);
+
+secondGearBody = shaft.body([shaft.gear(22.0, gearModule, pressureAngle, 0.0, 2.2, 16.0, shaft.chamferEnd(0.6), shaft.chamferEnd(0.6), toothBacklash)], drill.thru(28.0), drill.thru(28.0));
+secondGear = alongX(transform.rotateZ(unionSharp(secondGearBody, dogLugs(16.0, 18.5, -pi / 22.0)), pi / 22.0 - clusterTurn * ratio2), mainAxis);
+
+firstGearBody = shaft.body([shaft.gear(18.0, gearModule, pressureAngle, 0.0, 36.0, 50.0, shaft.chamferEnd(0.6), shaft.chamferEnd(0.6), toothBacklash)], drill.thru(23.0), drill.thru(23.0));
+firstGear = alongX(transform.rotateZ(unionSharp(firstGearBody, dogLugs(33.5, 36.0, -pi / 18.0)), pi / 18.0 - clusterTurn * ratio1), mainAxis);
+
+// Sliding dog rings: splined to the mainshaft, fork groove round the middle,
+// face dogs both sides.
+dogRing(center) {
+  ringBody = shaft.body([
+    shaft.diameter(56.0, center - 4.0, center - 2.0),
+    shaft.diameter(52.0, center - 2.0, center + 2.0),
+    shaft.diameter(56.0, center + 2.0, center + 4.0)
+  ], [drill.thru(21.2), drill.spline(6.0, 25.2, 5.2)], [drill.thru(21.2), drill.spline(6.0, 25.2, 5.2)]);
+  ring = unionSharp(ringBody, dogLugs(center - 6.5, center - 4.0, pi / 3.0), dogLugs(center + 4.0, center + 6.5, pi / 3.0));
+  return ring;
+}
+
+dogRingHigh = alongX(transform.rotateZ(dogRing(-28.0 + highShift), mainTurn), mainAxis);   // 3rd / 4th
+dogRingLow = alongX(transform.rotateZ(dogRing(26.0 + lowShift), mainTurn), mainAxis);      // 1st / 2nd
 
 // ------------------------------------------------------ countershaft cluster
 // One-piece cluster, 19 / 22 / 26 / 30 teeth, on two 6203 bearings.
@@ -225,7 +275,7 @@ clusterBody = shaft.body([
   shaft.diameter(22.0, 50.0, 56.0),
   shaft.diameter(seat6203, 56.0, 67.5)
 ]);
-counterCluster = alongX(clusterBody, counterAxis);
+counterCluster = alongX(transform.rotateZ(clusterBody, clusterTurn), counterAxis);
 
 // ----------------------------------------------- bushes, bearings, seal
 firstGearSpacer = alongX(shaft.body([shaft.diameter(26.0, 50.2, 55.9)], drill.thru(20.2), drill.thru(20.2)), mainAxis);
@@ -319,24 +369,32 @@ drainWasher.color = copperColor;
 dowels.material = steelMat;
 dowels.color = steelColor;
 
+mainDriveGearColor = color.mixOklab(steelColor, color.interp(abs(driveTurn.dtime), 0.0, abs(mainTurn.dtime), color.rainbow), 0.40);
+thirdGearColor = color.mixOklab(steelColor, [0.70, 0.93, 0.78], 0.40);
+secondGearColor = color.mixOklab(steelColor, [0.96, 0.80, 0.68], 0.40);
+firstGearColor = color.mixOklab(steelColor, [0.95, 0.72, 0.82], 0.40);
+
 mainShaft.material = steelMat;
-mainShaft.color = steelColor;
+mainShaft.color = color.mixOklab(steelColor, [0.95, 0.88, 0.65], 0.35);
 mainDriveGear.material = steelMat;
-mainDriveGear.color = steelColor;
+mainDriveGear.color = mainDriveGearColor;
 thirdGear.material = steelMat;
-thirdGear.color = steelColor;
+thirdGear.color = thirdGearColor;
 secondGear.material = steelMat;
-secondGear.color = steelColor;
+secondGear.color = secondGearColor;
 firstGear.material = steelMat;
-firstGear.color = steelColor;
+firstGear.color = firstGearColor;
 dogRingHigh.material = steelMat;
-dogRingHigh.color = color.darken(steelColor, 0.15);
+dogRingHigh.color = color.mixOklab(color.darken(steelColor, 0.15), [0.80, 0.74, 0.96], 0.40);
 dogRingLow.material = steelMat;
-dogRingLow.color = color.darken(steelColor, 0.15);
+dogRingLow.color = color.mixOklab(color.darken(steelColor, 0.15), [0.86, 0.72, 0.94], 0.40);
 counterCluster.material = steelMat;
-counterCluster.color = steelColor;
+counterCluster.color = stepIdx == 0.0 ? firstGearColor :
+  (stepIdx == 2.0 || stepIdx == 6.0) ? secondGearColor :
+  (stepIdx == 3.0 || stepIdx == 5.0) ? thirdGearColor :
+  steelColor;
 firstGearSpacer.material = steelMat;
-firstGearSpacer.color = steelColor;
+firstGearSpacer.color = color.mixOklab(steelColor, [0.92, 0.88, 0.74], 0.30);
 
 bushings.material = bronzeMat;
 bushings.color = bronzeColor;
@@ -352,9 +410,10 @@ forkLow.color = bronzeColor;
 forkRod.material = stainlessMat;
 forkRod.color = stainlessColor;
 shiftDrum.material = steelMat;
-shiftDrum.color = color.darken(steelColor, 0.25);
+shiftDrum.color = color.mixOklab(color.darken(steelColor, 0.25), [0.74, 0.82, 0.95], 0.35);
 
 return caseLeft, caseRight, flangeScrews, dowels, drainPlug, drainWasher,
   mainShaft, mainDriveGear, thirdGear, secondGear, firstGear,
   dogRingHigh, dogRingLow, counterCluster, firstGearSpacer,
   bushings, bearings, mainSeal, forkHigh, forkLow, forkRod, shiftDrum;
+
