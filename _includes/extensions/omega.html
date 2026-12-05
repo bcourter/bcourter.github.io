@@ -32,7 +32,32 @@
       frame.title = '{{ include.alt | default: "Omega viewer" | escape }}';
       frame.setAttribute('allowfullscreen', '');
       frame.style.cssText = 'position: absolute; top: 0; left: 0; width: 100%; height: 100%; border: 0;';
+      frame.addEventListener('load', function() { watch(frame); });
       box.appendChild(frame);
+    }
+
+    // Analytics events, sent only when Google Analytics has consent (window.gtag exists then):
+    // demo_interact the first time a reader clicks, drags, zooms or types in this view (it loads
+    // on scroll, so loading says nothing), and demo_code each time they press its code button.
+    function track(name) {
+      if (window.gtag) window.gtag('event', name, { demo: '{{ include.id }}' });
+    }
+    function watch(frame) {
+      var doc;
+      try { doc = frame.contentDocument; } catch (e) { return; }
+      if (!doc) return;
+      var touched = false;
+      function first() {
+        if (touched) return;
+        touched = true;
+        track('demo_interact');
+      }
+      ['pointerdown', 'wheel', 'keydown'].forEach(function(type) {
+        doc.addEventListener(type, first, { capture: true, passive: true });
+      });
+      doc.addEventListener('click', function(e) {
+        if (e.target.closest && e.target.closest('#btn-toggle-code')) track('demo_code');
+      }, true);
     }
 
     // Each view is a renderer of its own, so one starts only when the reader gets near it.

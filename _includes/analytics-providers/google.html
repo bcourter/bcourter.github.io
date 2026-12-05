@@ -1,14 +1,38 @@
 {%- if site.analytics.google.tracking_id -%}
-	<!-- Global site tag (gtag.js) - Google Analytics -->
-	<script async src="https://www.googletagmanager.com/gtag/js?id={{ site.analytics.google.tracking_id }}"></script>
+	<!-- Global site tag (gtag.js) - Google Analytics, loaded only with consent (see cookie-consent.html) -->
 	<script>
-		window.dataLayer = window.dataLayer || [];
-		function gtag(){dataLayer.push(arguments);}
-		gtag('js', new Date());
+		window.loadAnalytics = function () {
+			if (window.loadAnalytics.done) return;
+			window.loadAnalytics.done = true;
 
-		gtag('config', '{{ site.analytics.google.tracking_id }}');
-		{% if site.analytics.google.anonymize_ip == true %}
-			gtag('config', '{{ site.analytics.google.tracking_id }}', { 'anonymize_ip': true });
-		{% endif %}
+			var tag = document.createElement('script');
+			tag.async = true;
+			tag.src = 'https://www.googletagmanager.com/gtag/js?id={{ site.analytics.google.tracking_id }}';
+			document.head.appendChild(tag);
+
+			window.dataLayer = window.dataLayer || [];
+			function gtag(){dataLayer.push(arguments);}
+			window.gtag = gtag;
+			gtag('js', new Date());
+
+			gtag('config', '{{ site.analytics.google.tracking_id }}');
+			{% if site.analytics.google.anonymize_ip == true %}
+				gtag('config', '{{ site.analytics.google.tracking_id }}', { 'anonymize_ip': true });
+			{% endif %}
+		};
+
+		// github_click: a reader followed a link to GitHub. Sent only with consent, like everything here.
+		document.addEventListener('click', function (e) {
+			var link = e.target.closest && e.target.closest('a[href*="github.com"]');
+			if (link && window.gtag) window.gtag('event', 'github_click', { link_url: link.href });
+		}, true);
+
+		// Approved on an earlier visit: in localStorage, or in the cookie the old notice set.
+		try {
+			if (localStorage.getItem('cookie-consent') === 'granted' ||
+					(!localStorage.getItem('cookie-consent') && /(?:^|;\s*)cookie-notice-dismissed=true/.test(document.cookie))) {
+				window.loadAnalytics();
+			}
+		} catch (e) {}
 	</script>
 {%- endif -%}
