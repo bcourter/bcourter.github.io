@@ -1538,7 +1538,14 @@ fieldHeightLabel.addEventListener("blur", () => {
 const fieldIntervalSlider = document.getElementById("field-interval");
 const fieldIntervalLabel = document.getElementById("field-interval-label");
 
+// Until the Interval is moved, it follows the scene: a 100th of the scene's
+// edge (4 mm in the default 400 mm cube). Once moved, it is the user's and
+// stays until the page reloads.
+const defaultFieldInterval = (half) => half / 50;
+let fieldIntervalTouched = false;
+
 fieldIntervalSlider.addEventListener("input", (e) => {
+    fieldIntervalTouched = true;
     const value = parseFloat(e.target.value);
     fieldIntervalLabel.textContent = value.toFixed(2);
     if (value > 0) setFieldInterval(value);
@@ -1547,6 +1554,7 @@ fieldIntervalSlider.addEventListener("input", (e) => {
 function commitFieldInterval(text) {
     const value = parseFloat(text);
     if (isNaN(value)) return;
+    fieldIntervalTouched = true;
     // Live bounds: the max scales with the scene size (syncCrossSectionRange).
     const fieldIntervalMin = parseFloat(fieldIntervalSlider.min);
     const fieldIntervalMax = parseFloat(fieldIntervalSlider.max);
@@ -1706,6 +1714,17 @@ document.getElementById("field-normal-x").addEventListener("input", updateFieldN
 document.getElementById("field-normal-y").addEventListener("input", updateFieldNormal);
 document.getElementById("field-normal-z").addEventListener("input", updateFieldNormal);
 
+// The renderer starts from its own Interval and Fade; hand it the panel's, so
+// the first picture is what the sliders say and touching one doesn't jump.
+// The Interval starts at the scene's default (syncCrossSectionRange keeps it
+// there as the scene changes).
+const initialInterval = defaultFieldInterval(getWorldExtent());
+fieldIntervalSlider.value = initialInterval;
+fieldIntervalLabel.textContent = initialInterval.toFixed(2);
+if (initialInterval > 0) setFieldInterval(initialInterval);
+setFieldFade(fadeSliderToUniform(parseFloat(fieldFadeSlider.value)));
+setFieldUnion(document.getElementById("field-union").checked);
+
 // ── Scene Panel: Size ──
 // The slider value is the full edge length (twice the half-extent), so it
 // reads "400" for the default 400 mm cube. A document's @scene directive
@@ -1737,25 +1756,29 @@ function syncCrossSectionRange(half) {
     }
 
     const intervalMax = half / 5;
+    const prevInt = parseFloat(fieldIntervalSlider.value);
     fieldIntervalSlider.max = intervalMax;
     fieldIntervalSlider.step = intervalMax / 200;
+    if (!fieldIntervalTouched) fieldIntervalSlider.value = defaultFieldInterval(half);
+    else if (prevInt >= intervalMax) fieldIntervalSlider.value = intervalMax;
+    // A new max or step makes the browser clamp the value and round it onto
+    // the new grid; read back what the slider now holds, so the label and the
+    // picture agree with it and the next touch doesn't jump.
     const curInt = parseFloat(fieldIntervalSlider.value);
-    if (curInt > intervalMax) {
-        fieldIntervalSlider.value = intervalMax;
-        fieldIntervalLabel.textContent = intervalMax.toFixed(2);
-        if (intervalMax > 0) setFieldInterval(intervalMax);
-    }
+    fieldIntervalLabel.textContent = curInt.toFixed(2);
+    if (curInt > 0) setFieldInterval(curInt);
 
-    // The Fade range scales too (half-extent 200 -> 0..200).
+    // The Fade range scales too (half-extent 200 -> 0..200); the top of the
+    // slider is infinity, and stays so.
     const fadeMax = half;
-    const fadeWasInf = parseFloat(fieldFadeSlider.value) >= parseFloat(fieldFadeSlider.max);
+    const prevFade = parseFloat(fieldFadeSlider.value);
+    const fadeWasInf = prevFade >= parseFloat(fieldFadeSlider.max);
     fieldFadeSlider.max = fadeMax;
     fieldFadeSlider.step = fadeMax / 100;
-    if (fadeWasInf || parseFloat(fieldFadeSlider.value) > fadeMax) {
-        fieldFadeSlider.value = fadeMax;
-        fieldFadeLabel.textContent = "∞";
-        setFieldFade(1e9);
-    }
+    if (fadeWasInf || prevFade >= fadeMax) fieldFadeSlider.value = fadeMax;
+    const curFade = parseFloat(fieldFadeSlider.value);
+    fieldFadeLabel.textContent = curFade >= fadeMax ? "∞" : curFade.toFixed(1);
+    setFieldFade(fadeSliderToUniform(curFade));
 }
 
 function applySceneBbox(edge) {

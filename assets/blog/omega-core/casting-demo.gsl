@@ -664,19 +664,26 @@ scanColor = scanLight / max(scanC + scanY + scanM, 0.001);
 // the bit bows one way, blue at the gates as it bows the other. Round each gate it is a bow centred
 // there: the displacement grows with the square of the distance from the gate, so the stress is the
 // full warp's share less the displacement's, 1 - (d/92)^2 at the full warp; where the two overlap,
-// the larger counts. The colours grow with the warp, fall back to green as it reverses and grow
-// again, reversed, as it is inverted.
+// the larger counts. In the gates it is turned round: they are fixed at the sprue and carried with
+// the bit where they meet it, so their stress grows with how far they are carried, the full
+// warp's share where they meet the part, falling with the square of the way back, to nothing at
+// the sprue, which stays green throughout. The colours grow with the warp, fall back to green as it
+// reverses and grow again, reversed, as it is inverted.
 feaShown = during(6, 3, 4) - during(6, 15, 16);
 feaFull = 0.5 * warpCurvature * 92 * 92;   // the wing tips' displacement at the full warp, in mm
 upperGateMeets = [79, 0, gateSpread];      // where the upper gate meets the part, as branchGates has it
 feaFrom(c) { return max(abs(warp) - length(domain.bendXZ(partAt - c, bow) + c - partAt) / feaFull, 0); }
-feaSigned = (warp < 0 ? -1 : 1) * max(feaFrom(upperGateMeets), feaFrom(lowerGateAt));
-onBit = blank < min(stub, feed) ? 1 : 0;   // only the part shows it; the sprue and gates stay as designed
+gateMeets = partAt.z > 0 ? upperGateMeets : lowerGateAt;   // the gate this point would be on
+feaGate = abs(warp) * ease.quadratic(clamp((partAt.x - sprueShaftRadius) / (gateMeets.x - sprueShaftRadius), 0, 1));
+onBit = blank < min(min(stub, runners), sprueNow) ? 1 : 0;
+onGate = min(stub, runners) < min(blank, sprueNow) ? 1 : 0;
+feaSigned = (warp < 0 ? -1 : 1) * (onBit > 0.5 ? max(feaFrom(upperGateMeets), feaFrom(lowerGateAt)) : feaGate * onGate);
+feaOn = 1;   // all of it shows it: the part, the gates, and the sprue, which carries no stress, so green
 feaBand = floor(clamp(0.5 + 0.5 * feaSigned, 0, 1) * 8.999) / 8;
 feaColor = [clamp(1.5 - abs(4 * feaBand - 3), 0, 1), clamp(1.5 - abs(4 * feaBand - 2), 0, 1), clamp(1.5 - abs(4 * feaBand - 1), 0, 1)];
 
-steel.color = tint(tint(designColor, castColor, poured), feaColor, feaShown * onBit) * (1 - 0.85 * steelHeat) * (1 + 0.8 * scanLight);
-steel.material = heatedBright(material.blend(material.blend(steelNow, material.make(0.5, 0, 1.5), feaShown * onBit), material.glowing(scanColor, 2.5), 0.9 * scan), steelCelsius, 1.5);
+steel.color = tint(tint(designColor, castColor, poured), feaColor, feaShown * feaOn) * (1 - 0.85 * steelHeat) * (1 + 0.8 * scanLight);
+steel.material = heatedBright(material.blend(material.blend(steelNow, material.make(0.5, 0, 1.5), feaShown * feaOn), material.glowing(scanColor, 2.5), 0.9 * scan), steelCelsius, 1.5);
 
 // The print is resin from its first layer.
 // The resin is opaque: a translucent one sends every ray through the viewer's
