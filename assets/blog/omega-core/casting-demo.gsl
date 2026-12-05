@@ -345,14 +345,19 @@ wingLong() { return across(longSide([p.y, p.z]), p.x, -1.2, 0); }
 // also stands out a tenth of an inch past its wing's inner end, the one toward the axis (x = 0.94
 // on the short wing, y = 0.38 on the long one), so its end is not flush with the wing's: the
 // braze's chamfer, 1.5 mm along each face, wraps the plate where it leaves the wing, and the
-// plate's end stays clear of it.
+// plate's end stays clear of it. Its cutting edge stands a quarter of an inch past the steel's
+// working face along the axis: the edge's two facets are moved toothReach down from about 45 thou
+// behind it, at the same angles.
+toothReach = 0.2;
 toothShortInto(d) {
-  edge = max(dot(p.xz, [-0.3746, -0.927]) - 2.402, dot(p.xz, [0.3423, -0.9396]) - 3.725);
+  q = [p.x, p.z + toothReach];
+  edge = max(dot(q, [-0.3746, -0.927]) - 2.402, dot(q, [0.3423, -0.9396]) - 3.725);
   return max(-p.y, p.y - 0.25 - d, p.z + 2.36 - d, 0.84 - p.x, length(p.xy) - 2.40, edge);
 }
 
 toothLongInto(d) {
-  edge = max(dot(p.yz, [-0.3067, -0.9518]) - 2.595, dot(p.yz, [0.3427, -0.9394]) - 3.737);
+  q = [p.y, p.z + toothReach];
+  edge = max(dot(q, [-0.3067, -0.9518]) - 2.595, dot(q, [0.3427, -0.9394]) - 3.737);
   return max(p.x, -0.25 - d - p.x, p.z + 2.36 - d, 0.28 - p.y, length(p.xy) - 2.40, edge);
 }
 
