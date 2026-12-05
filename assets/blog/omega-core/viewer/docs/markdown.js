@@ -2,8 +2,11 @@
 // frontmatter, headings, paragraphs, bullet lists with nesting and lazy
 // continuation, fenced code blocks, horizontal rules, and inline code/bold.
 
+// Frontmatter is a `---` block that opens the document on its first line. A
+// `---` after a blank line is a horizontal rule, as the libraries docs open
+// with: stripping from it to the next rule would take their whole intro.
 export function stripFrontmatter(md) {
-    return md.replace(/^\s*---\r?\n[\s\S]*?\r?\n---\r?\n?/, '');
+    return md.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, '');
 }
 
 export function escapeHtml(s) {
@@ -29,8 +32,15 @@ export function renderInline(text) {
         '<img src="' + url + '" alt="' + alt + '">');
     s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, txt, url) =>
         '<a href="' + url + '" target="_blank" rel="noopener">' + txt + '</a>');
-    s = s.replace(/`([^`]+)`/g, (_, c) => '<code>' + c + '</code>');
+    // Code spans are set aside while bold is applied, so a `*` inside one
+    // (`pi = atan(1) * 4`) cannot stop the ** around it from pairing.
+    const codeSpans = [];
+    s = s.replace(/`([^`]+)`/g, (_, c) => {
+        codeSpans.push(c);
+        return '\u0000' + (codeSpans.length - 1) + '\u0000';
+    });
     s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+    s = s.replace(/\u0000(\d+)\u0000/g, (_, n) => '<code>' + codeSpans[+n] + '</code>');
     return s;
 }
 

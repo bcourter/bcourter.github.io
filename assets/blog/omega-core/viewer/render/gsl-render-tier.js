@@ -294,12 +294,12 @@ export function bindTierButtons(onChange) {
     });
   });
   // The Fidget devices run fidget-wgpu, which tool/build-fidget.sh --wasm-out
-  // builds into vendor/: they are offered only where the bundle is there, and a
+  // builds into lib/: they are offered only where the bundle is there, and a
   // saved choice of one falls back to the GPU where it is not.
   const fidgetButtons = [...device].filter((b) => b.dataset.restDevice.startsWith("fidget"));
   if (fidgetButtons.length) {
     fidgetButtons.forEach((b) => { b.hidden = true; });
-    const wgpuUrl = new URL("../vendor/fidget-wgpu/fidget_wgpu.js", import.meta.url);
+    const wgpuUrl = new URL("../lib/fidget-wgpu/fidget_wgpu.js", import.meta.url);
     fetch(wgpuUrl, { method: "HEAD" })
       .then((r) => r.ok, () => false)
       .then((built) => {

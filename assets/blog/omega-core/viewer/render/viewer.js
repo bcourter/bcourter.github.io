@@ -14,11 +14,12 @@ import { traceKnobsU, lensKnobsU, traceFlagsU, TRACE_STANDARD_WEIGHT, LENS_RADIU
 import { buildRenderJob, RenderJob } from "./gsl-render-job.js";
 import { showNotification } from "../ui/notification.js";
 import { buildRenderGraph, gsl_shape, gsl_material, gsl_fieldFilterNode } from "./gsl-render-graph.js";
-import { GSL_SHADING_WGSL, shadingKnobsU, glassKnobsU, surfaceKnobsU, renderKnobsU, BACK_FACE_DIM, onShadingChange, srgbEncode, detailKnobsU, detailKnobs2U } from "./gsl-shading.js";
+import { GSL_SHADING_WGSL, GSL_MATERIAL_STRUCT_WGSL, shadingKnobsU, glassKnobsU, surfaceKnobsU, renderKnobsU, BACK_FACE_DIM, onShadingChange, srgbEncode, detailKnobsU, detailKnobs2U } from "./gsl-shading.js";
 import { bindDetailSlider, showPartSizes } from "../panels/detail-slider.js";
 import { createPartBoxes, partSizesPx } from "./part-view.js";
 import { envAU, envBU, envCU, onEnvironmentChange, bindEnvironmentControls, followCamera } from "./gsl-environment.js";
-import { visAssignWGSL } from "./gsl-visibility.js";
+import { visAssignWGSL, isShapeVisibleWGSL } from "./gsl-visibility.js";
+import { GSL_SHAPE_STRUCT_WGSL, GSL_MIN_WGSL } from "./gsl-host.js";
 
 // ── Constants ──
 
@@ -652,7 +653,63 @@ function noiseTileInfo(wgslCode) {
   };
 }
 
+// Gabor spinodoid kernel tables (lattice/spinodoid): every table the shader
+// reads, stacked into one RGBA float32 2D texture that it reads with
+// textureLoad. A host that bakes the tables sends the texture with the shader
+// (the compile answer's spinodoidBinding: { hash, dims, texelsB64 }), and
+// setSpinodoidBinding takes it before updateShader compiles. A 1-texel
+// placeholder keeps a shader that reads spinodoidTex binding cleanly when no
+// table came with it.
+let spinodoidTexNode = tslTexture(makeSpinodoidTexture(new Float32Array(4), 1, 1));
+
+function makeSpinodoidTexture(data, w, h) {
+  const tex = new THREE.DataTexture(data, w, h);
+  tex.format = THREE.RGBAFormat;
+  tex.type = THREE.FloatType;
+  tex.minFilter = THREE.NearestFilter;
+  tex.magFilter = THREE.NearestFilter;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+// The hash of the texture held, sent with each compile so that an unchanged
+// one is not sent again (the binding then carries the hash alone).
+let spinodoidHash = "";
+
+export function getSpinodoidHash() {
+  return spinodoidHash;
+}
+
+export function setSpinodoidBinding(binding) {
+  if (!binding) return;
+  if (!binding.texelsB64) {
+    if (binding.hash !== spinodoidHash) {
+      console.warn("spinodoid: texture", binding.hash, "was not sent and is not held");
+    }
+    return;
+  }
+  const bytes = Uint8Array.from(atob(binding.texelsB64), (c) => c.charCodeAt(0));
+  const [w, h] = binding.dims;
+  spinodoidTexNode = tslTexture(makeSpinodoidTexture(new Float32Array(bytes.buffer), w, h));
+  spinodoidHash = binding.hash || "";
+}
+
+// spinodoidInfo mirrors noiseTileInfo: active only when the generated WGSL
+// reads spinodoidTex, and appended after the noise tile, matching the sdShape
+// signature order the codegen emits (sliders, mesh-SDF, noise, spinodoid).
+function spinodoidInfo(wgslCode) {
+  if (!/\bspinodoidTex\b/.test(wgslCode)) {
+    return { paramsWGSL: "", argsWGSL: "", tslParams: {} };
+  }
+  return {
+    paramsWGSL: ", spinodoidTex: texture_2d<f32>",
+    argsWGSL: ", spinodoidTex",
+    tslParams: { spinodoidTex: spinodoidTexNode },
+  };
+}
+
 function buildSdfSlotInfo(meshSdfBindings) {
+  meshSdfGrids = [];
   if (!meshSdfBindings || meshSdfBindings.length === 0) {
     return { sdfParamsWGSL: "", sdfArgsWGSL: "", sdfTslParams: {} };
   }
@@ -685,6 +742,8 @@ function buildSdfSlotInfo(meshSdfBindings) {
     tex3d.wrapR = THREE.ClampToEdgeWrapping;
     tex3d.needsUpdate = true;
 
+    meshSdfGrids.push({ slot: b.slot, dims: b.dims, bboxMin: b.bboxMin, bboxSize: b.bboxSize, values });
+
     const texNode = texture3D(tex3d);
     const smpNode = tslSampler(texNode);
     const bMin = uniform(new THREE.Vector3(b.bboxMin[0], b.bboxMin[1], b.bboxMin[2]));
@@ -703,6 +762,125 @@ function buildSdfSlotInfo(meshSdfBindings) {
     sdfParamsWGSL: prefix + paramParts.join(", "),
     sdfArgsWGSL: prefix + argParts.join(", "),
     sdfTslParams: tsl,
+  };
+}
+
+// ── Meshing in the browser ──
+//
+// The Export panel's browser meshers (mesh/mc_compute.js) march the field on a
+// compute device of their own. They take it as an "SDF context": the shader
+// and what it is called with, captured from the scene on show
+// (getCurrentSDFContext) or wrapped around one leaf of an export plan
+// (makeExportSdfContext).
+
+// The decoded grids of the last compile, kept so the compute mesher can upload
+// them to its own device: the Data3DTextures of buildSdfSlotInfo live on the
+// renderer's, and WebGPU resources do not cross devices.
+let meshSdfGrids = [];
+
+const SHAPE_STRUCT_WGSL = GSL_SHAPE_STRUCT_WGSL + GSL_MATERIAL_STRUCT_WGSL;
+
+let sdfContext = null;
+
+// getCurrentSDFContext is the scene on show as the compute mesher takes it,
+// or null until a scene has compiled.
+export function getCurrentSDFContext() {
+  return sdfContext;
+}
+
+// getRawGPUDevice is the renderer's own device, the compute mesher's fallback.
+export async function getRawGPUDevice() {
+  if (!renderer) return null;
+  if (renderer.backend && renderer.backend.device) return renderer.backend.device;
+  try {
+    await renderer.init?.();
+  } catch (e) { /* already init */ }
+  return renderer.backend?.device || null;
+}
+
+// A compute device with the adapter's full storage-buffer limits, so marching
+// cubes at a high resolution can allocate a per-slab triangle buffer larger
+// than the default 128 MB cap. Acquired on first use and kept.
+let computeDevice = null;
+let computeDevicePromise = null;
+export async function getComputeDevice() {
+  if (computeDevice) return computeDevice;
+  if (computeDevicePromise) return computeDevicePromise;
+  if (!navigator.gpu) return null;
+  computeDevicePromise = (async () => {
+    try {
+      const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
+      if (!adapter) return null;
+      const al = adapter.limits;
+      computeDevice = await adapter.requestDevice({
+        requiredLimits: {
+          maxStorageBufferBindingSize: al.maxStorageBufferBindingSize,
+          maxBufferSize: al.maxBufferSize,
+          maxComputeWorkgroupStorageSize: al.maxComputeWorkgroupStorageSize,
+          maxComputeInvocationsPerWorkgroup: al.maxComputeInvocationsPerWorkgroup,
+        },
+      });
+      computeDevice.lost?.then?.(() => { computeDevice = null; computeDevicePromise = null; });
+      return computeDevice;
+    } catch (e) {
+      console.warn("Compute device request failed, falling back to renderer device:", e);
+      computeDevicePromise = null;
+      return null;
+    }
+  })();
+  return computeDevicePromise;
+}
+
+// The live slider and UI-control uniforms by sdShape parameter name, as of
+// the last compile, for export leaves that take the same parameters.
+let liveUniformsByParam = new Map();
+
+// exportSliderArgsWGSL is the argument list for an export leaf's lifted
+// parameters, read off its sdShape signature, with each one's current value.
+function exportSliderArgsWGSL(wgslCode) {
+  const sig = /fn\s+sdShape\s*\(([^)]*)\)/.exec(wgslCode);
+  if (!sig) return "";
+  const parts = [];
+  for (const param of sig[1].split(",")) {
+    const name = param.split(":")[0].trim();
+    if (!name.startsWith("gsl_param_")) continue;
+    const u = liveUniformsByParam.get(name);
+    if (!u) throw new Error(`the exported shape takes ${name}, which the viewer has no value for; recompile and try again`);
+    parts.push(Number.isFinite(u.value) ? u.value.toFixed(6) : "0.0");
+  }
+  return parts.length > 0 ? ", " + parts.join(", ") : "";
+}
+
+// makeExportSdfContext wraps the shader of one analytical leaf of an export
+// plan in the shape updateShader captures for the scene, so the compute mesher
+// can march a leaf the viewer never drew. Every shape in a leaf's shader is
+// part of the leaf, so nothing is hidden.
+export function makeExportSdfContext(wgslCode, shapeCount) {
+  const count = Math.max(shapeCount || 0, 1);
+  return {
+    shapeCount: count,
+    shapeStructWGSL: SHAPE_STRUCT_WGSL,
+    isShapeVisibleWGSL: isShapeVisibleWGSL(count),
+    gslMinWGSL: GSL_MIN_WGSL,
+    sdfWGSL: wgslCode,
+    // A leaf reads the same baked grids the scene compiled with, by the slot
+    // its own shader names.
+    meshSdfGrids,
+    // The compute mesher can bind none of these textures, so a leaf that
+    // needs one cannot be meshed there.
+    unsupported: /\bnoiseTex\b/.test(wgslCode) ? "noise"
+      : /\bspinodoidTex\b/.test(wgslCode) ? "spinodoid"
+      : /\bsdfTex\d/.test(wgslCode) ? "mesh-SDF"
+      : /\bwarpTex\b/.test(wgslCode) ? "warp-field"
+      : null,
+    // Read when the mesher runs: the scene's size is committed after its
+    // shader compiles.
+    get worldExtent() { return worldExtent; },
+    // The codegen lifts every slider to an sdShape parameter, in a leaf's
+    // shader too, so a leaf is called with the viewer's current values: the
+    // export is what the sliders show.
+    getSliderArgsWGSL() { return exportSliderArgsWGSL(wgslCode); },
+    getVisibilityFlags() { return new Float32Array(this.shapeCount).fill(1); },
   };
 }
 
@@ -787,8 +965,44 @@ function updateShader(wgslCode, shapeCount = 1, shapeNames = [], meshSdfBindings
   const noiseInfo = noiseTileInfo(wgslCode);
   const noiseTslParams = noiseInfo.tslParams;
 
-  const extraParamsWGSL = sliderParamSuffix + sdfParamsWGSL + noiseInfo.paramsWGSL;
-  const extraArgsWGSL = sliderArgSuffix + sdfArgsWGSL + noiseInfo.argsWGSL;
+  const spinodoid = spinodoidInfo(wgslCode);
+  const extraParamsWGSL = sliderParamSuffix + sdfParamsWGSL + noiseInfo.paramsWGSL + spinodoid.paramsWGSL;
+  const extraArgsWGSL = sliderArgSuffix + sdfArgsWGSL + noiseInfo.argsWGSL + spinodoid.argsWGSL;
+
+  // The scene as the browser's compute mesher takes it. It appends the slider
+  // values as literals and reads the visibility flags when it runs, so an
+  // export is what the page shows; it can bind neither the noise tile nor the
+  // spinodoid texture, so a program that reads one is not meshed there.
+  liveUniformsByParam = new Map(liveSpecs.map((s) => [s.paramName, s.uniform]));
+  sdfContext = {
+    shapeCount: currentShapeCount,
+    shapeStructWGSL: SHAPE_STRUCT_WGSL,
+    isShapeVisibleWGSL: isShapeVisibleWGSL(currentShapeCount),
+    gslMinWGSL: GSL_MIN_WGSL,
+    sdfWGSL: wgslCode,
+    meshSdfGrids,
+    unsupported: noiseInfo.argsWGSL ? "noise" : spinodoid.argsWGSL ? "spinodoid" : null,
+    // Read when the mesher runs: a document's @scene is committed after its
+    // shader compiles, so the extent at this point is the previous scene's.
+    get worldExtent() { return worldExtent; },
+    liveUniforms: liveSpecs.map((s) => s.uniform),
+    getSliderArgsWGSL() {
+      const parts = [];
+      for (const u of this.liveUniforms) {
+        const v = u ? u.value : 0;
+        parts.push(Number.isFinite(v) ? v.toFixed(6) : "0.0");
+      }
+      return parts.length > 0 ? ", " + parts.join(", ") : "";
+    },
+    getVisibilityFlags() {
+      const flags = new Float32Array(this.shapeCount);
+      for (let i = 1; i <= this.shapeCount; i++) {
+        const u = shapeVisibles.get(i);
+        flags[i - 1] = u && u.value > 0.5 ? 1.0 : 0.0;
+      }
+      return flags;
+    },
+  };
 
   // Reset shape colors using cosine palette
   gsl_shapeColors.clear();
@@ -930,6 +1144,7 @@ function updateShader(wgslCode, shapeCount = 1, shapeNames = [], meshSdfBindings
     ...Object.fromEntries(liveSpecs.map((s) => [s.fragParamName, s.uniform])),
     ...sdfTslParams,
     ...noiseTslParams,
+    ...spinodoid.tslParams,
   };
 
   wgslShaderMaterial.fragmentNode = wgslFragmentShader(fragmentParams);
@@ -1117,6 +1332,7 @@ function updateShader(wgslCode, shapeCount = 1, shapeNames = [], meshSdfBindings
     ...Object.fromEntries(liveSpecs.map((s) => [s.fragParamName, s.uniform])),
     ...sdfTslParams,
     ...noiseTslParams,
+    ...spinodoid.tslParams,
   });
   fieldMaterial.needsUpdate = true;
 
@@ -1143,19 +1359,26 @@ function updateShader(wgslCode, shapeCount = 1, shapeNames = [], meshSdfBindings
 // pass is not drawn and its target keeps what it last held. Call it with the
 // pass's render target set: the pipeline is built for that target.
 const passBuilds = new WeakMap();
+// pendingBuilds holds the builds still running. three.js reads the render
+// target's formats when it gets to a build's pipeline, not when the build
+// starts, so rebuildComposite keeps the targets those builds were started for
+// until they finish.
+const pendingBuilds = new Set();
 function passBuilt(pass, cam) {
   const material = pass.children[0].material;
   const known = passBuilds.get(pass);
   if (known && known.version === material.version) return known.done;
   const build = { version: material.version, done: false };
   passBuilds.set(pass, build);
-  renderer.compileAsync(pass, cam)
+  const running = renderer.compileAsync(pass, cam)
     .catch((e) => console.warn("[render] building a pipeline ahead of drawing failed; drawing builds it", e))
     .finally(() => {
+      pendingBuilds.delete(running);
       if (passBuilds.get(pass) !== build) return;
       build.done = true;
       scheduleRender();
     });
+  pendingBuilds.add(running);
   return false;
 }
 
@@ -2037,13 +2260,15 @@ function initComposite() {
   compositeCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
 }
 
+// rebuildComposite makes the targets again at the view's size. A pipeline
+// build started for the old ones (passBuilt) reads their formats when three.js
+// gets to it, and a target disposed before then gives it none, so the old
+// targets are disposed once the builds running now have finished.
 function rebuildComposite() {
-  if (shapeTarget) shapeTarget.dispose();
-  if (draftTarget) draftTarget.dispose();
-  for (const t of accumTargets) t.dispose();
-  if (fieldTarget) fieldTarget.dispose();
-  if (mainTarget) mainTarget.dispose();
-  if (meshTarget) meshTarget.dispose();
+  const old = [shapeTarget, draftTarget, ...accumTargets, fieldTarget, mainTarget, meshTarget].filter(Boolean);
+  const dispose = () => { for (const t of old) t.dispose(); };
+  if (pendingBuilds.size === 0) dispose();
+  else Promise.allSettled([...pendingBuilds]).then(dispose);
   initComposite();
 }
 

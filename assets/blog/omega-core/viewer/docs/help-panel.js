@@ -15,7 +15,9 @@
 //   panelHost     element to append the two overlays to. Must be a positioned
 //                 ancestor — .app-panel-canvas anchors to it.
 //   loadLibraries()   optional; resolves to the libraries markdown. Defaults to
-//                 fetching /docs/gsl_libraries.md.
+//                 fetching /docs/gsl_library_pages.md, which splits builtin
+//                 into a page per .gsl file. A `/` in a page's name nests it
+//                 in a flyout under its parent.
 //   loadLanguage()    optional; resolves to the language-guide markdown.
 //                 Defaults to fetching /docs/gsl_description.md.
 //   onIWish()     optional; without it the "I wish…" item is removed.
@@ -36,7 +38,7 @@ export function initHelpPanel(hooks = {}) {
     const {
         menuHost,
         panelHost,
-        loadLibraries = () => fetchDoc('/docs/gsl_libraries.md'),
+        loadLibraries = () => fetchDoc('/docs/gsl_library_pages.md'),
         loadLanguage = () => fetchDoc('/docs/gsl_description.md'),
         onIWish = null,
         onAbout = null,
@@ -68,6 +70,7 @@ export function initHelpPanel(hooks = {}) {
     function closeHelpMenu() {
         helpMenuOpen = false;
         helpMenuDropdown.classList.remove('open');
+        closeLibraryFlyouts();
     }
 
     function openHelpMenu() {
@@ -180,19 +183,67 @@ export function initHelpPanel(hooks = {}) {
         return librariesPending;
     }
 
+    // Pages are grouped by path: `lattice/beam` sits in a flyout under
+    // `lattice`, `material/bulk/metal` under material ▸ bulk. A package with
+    // children (lattice) heads its own flyout; a folder with no page of its
+    // own (material/bulk, builtin) just holds its children.
     function populateLibrariesSubmenu() {
         helpLibrariesSubmenu.innerHTML = '';
-        for (const name of librariesPages.sections.keys()) {
-            const btn = document.createElement('button');
-            btn.type = 'button';
-            btn.className = 'omega-menu-item omega-menu-submenu-item';
-            btn.textContent = name;
-            btn.addEventListener('click', (e) => {
-                e.stopPropagation();
-                closeHelpMenu();
-                openLibrary(name);
-            });
-            helpLibrariesSubmenu.appendChild(btn);
+        const root = buildLibrariesTree(librariesPages.sections.keys());
+        for (const node of root.children.values()) {
+            helpLibrariesSubmenu.appendChild(libraryMenuNode(node, 1));
+        }
+    }
+
+    function libraryPageButton(label, page, topLevel) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'omega-menu-item' + (topLevel ? ' omega-menu-submenu-item' : '');
+        btn.textContent = label;
+        btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            closeHelpMenu();
+            openLibrary(page);
+        });
+        return btn;
+    }
+
+    // depth is 1 for a top-level entry (lattice, material), 2 for one in its
+    // flyout (material ▸ bulk), and so on.
+    function libraryMenuNode(node, depth) {
+        const topLevel = depth === 1;
+        if (node.children.size === 0) return libraryPageButton(node.label, node.page, topLevel);
+        const flyout = document.createElement('div');
+        flyout.className = 'omega-menu-flyout';
+        const trigger = document.createElement('button');
+        trigger.type = 'button';
+        trigger.className = 'omega-menu-item omega-menu-flyout-trigger'
+            + (topLevel ? ' omega-menu-submenu-item' : '');
+        trigger.innerHTML = `<span>${escapeHtml(node.label)}</span><span class="omega-menu-flyout-arrow">&#x25B8;</span>`;
+        // Hover opens a flyout; a click toggles it too, for touch.
+        trigger.addEventListener('click', (e) => {
+            e.stopPropagation();
+            for (const sibling of flyout.parentElement.children) {
+                if (sibling !== flyout) sibling.classList.remove('open');
+            }
+            flyout.classList.toggle('open');
+        });
+        const panel = document.createElement('div');
+        panel.className = 'omega-menu-flyout-panel';
+        if (node.page) panel.appendChild(libraryPageButton(node.label, node.page, false));
+        // A package's own sub-pages keep the curated order (builtin's files in
+        // parse order, lattice's kinds); deeper menus, material ▸ bulk's
+        // metal, alloy, …, are alphabetical.
+        const children = [...node.children.values()];
+        if (depth >= 2) children.sort((a, b) => a.label.localeCompare(b.label));
+        for (const child of children) panel.appendChild(libraryMenuNode(child, depth + 1));
+        flyout.append(trigger, panel);
+        return flyout;
+    }
+
+    function closeLibraryFlyouts() {
+        for (const f of helpLibrariesSubmenu.querySelectorAll('.omega-menu-flyout.open')) {
+            f.classList.remove('open');
         }
     }
 
@@ -250,4 +301,22 @@ export function parseLibrariesMarkdown(md, out) {
         else introLines.push(line);
     }
     out.intro = introLines.join('\n');
+}
+
+// Arrange page names into a tree by their `/`-separated path, in the order
+// the names first appear: each node has a label (its last segment), the page
+// it opens (null for a folder that is only a path prefix) and its children.
+export function buildLibrariesTree(names) {
+    const root = { label: '', page: null, children: new Map() };
+    for (const name of names) {
+        let node = root;
+        for (const segment of name.split('/')) {
+            if (!node.children.has(segment)) {
+                node.children.set(segment, { label: segment, page: null, children: new Map() });
+            }
+            node = node.children.get(segment);
+        }
+        node.page = name;
+    }
+    return root;
 }

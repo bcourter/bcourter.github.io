@@ -183,7 +183,7 @@ dogRing(center) {
 // The drum dwells in each gear, then turns 60 degrees to the next: 1st,
 // neutral, 2nd, 3rd, 4th over the first half of the loop, and back down.
 shiftPeriod = 10.0;
-loopTime = mod(time, shiftPeriod);
+loopTime = time % shiftPeriod;
 upDown = loopTime < shiftPeriod / 2.0 ? loopTime : shiftPeriod - loopTime;
 gearStep = upDown / (shiftPeriod / 2.0) * 4.0;
 stepFrac = fract(gearStep);

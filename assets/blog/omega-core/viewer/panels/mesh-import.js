@@ -40,10 +40,17 @@
 // the app's #mesh-import-panel is empty.
 import { STLLoader } from "three/addons/loaders/STLLoader.js";
 import { OBJLoader } from "three/addons/loaders/OBJLoader.js";
-const assertManifoldGeometry = async () => {};
 import { showNotification } from "../ui/notification.js";
 import { topLevelReturnSpan } from "../render/gsl-return-span.js";
 import { MESH_IMPORT_MARKUP } from "./mesh-import-markup.js";
+
+// The check that an imported mesh is manifold is Manifold's (../mesh/browser-meshing.js), which a
+// host that edits loads and hands over with useBrowserMeshing; without it nothing is checked.
+let assertManifoldGeometry = async () => {};
+
+export function useBrowserMeshing(meshing) {
+    Promise.resolve(meshing).then((m) => { assertManifoldGeometry = m.assertManifoldGeometry; });
+}
 
 const BUILTIN_FORMATS = ['stl', 'obj'];
 

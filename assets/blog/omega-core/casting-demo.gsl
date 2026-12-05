@@ -1,9 +1,9 @@
 @scene(660, 20)
-@duration(157.377)
+@duration(153.443)
 
 // INVESTMENT CASTING A DRILL BIT ON A DIGITAL METAL TREE, in seventeen captioned steps, cut to
 // the music like a video. The music is omega-core's drum_machine.gsl example, arranged at length:
-// eighty bars at its 122 bpm, so a beat is 0.492 s and a bar 1.967 s.
+// seventy-eight bars at its 122 bpm, so a beat is 0.492 s and a bar 1.967 s.
 //
 // Every step is a whole number of bars and its caption comes up on its first downbeat. A caption
 // stays up long enough to read, about a second and fifteen characters a second, but clears a bar
@@ -34,14 +34,14 @@
 @caption("The branch is patterned around the sprue, forming a tree", 47.2131, 52.1311)
 @caption("The tree is embossed with its work order on top and alloy on the sides", 55.082, 60.9836)
 @caption("It is 3D printed as a pattern optimized to be lightweight and strong", 62.9508, 68.8525)
-@caption("The pattern is dipped in ceramic, coat after coat, to build a shell", 74.7541, 80.6557)
-@caption("In the furnace, the pattern sublimates and the shell is fired", 82.623, 96.3934)
-@caption("~1,600°C Molten steel fills the hot shell", 98.3607, 108.197)
-@caption("The steel cools and shrinks to the warp-corrected size", 110.164, 115.082)
-@caption("The shell easily breaks away", 118.033, 121.967)
-@caption("The parts are sawn from the tree and their gates ground or machined off", 125.902, 131.803)
-@caption("Shot peening evens and hardens the surface", 133.77, 137.705)
-@caption("Finally, the carbide teeth are brazed on", 145.574, 155.41)
+@caption("The pattern is dipped in ceramic, coat after coat, to build a shell", 70.8197, 76.7213)
+@caption("In the furnace, the pattern sublimates and the shell is fired", 78.6885, 88.5246)
+@caption("~1,600°C Molten steel fills the hot shell", 90.4918, 100.328)
+@caption("The steel cools and shrinks to the warp-corrected size", 102.295, 107.213)
+@caption("The shell easily breaks away", 110.164, 114.098)
+@caption("The parts are sawn from the tree and their gates ground or machined off", 118.033, 123.934)
+@caption("Shot peening evens and hardens the surface", 125.902, 129.836)
+@caption("Finally, the carbide teeth are brazed on", 137.705, 147.541)
 
 import "synth";
 import "synth/seq";
@@ -116,7 +116,7 @@ sprueLabeled(height, partString, alloyString) {
   alloyWidth = text.width(alloyString, sprueTextHeight) + sprueTextHeight;
   alloy = remap(
     text.left(alloyString, -sprueTextHeight * vector.dirY * 0.5, sprueTextHeight, sprueTextWidth, sprueTextWidth * 3),
-    [(p.z > alloyWidth ? p.z : mod(-p.z, alloyWidth)) - sprueTextHeight * 0.25, p.y < 0 ? p.x : -p.x, 0]
+    [(p.z > alloyWidth ? p.z : -p.z % alloyWidth) - sprueTextHeight * 0.25, p.y < 0 ? p.x : -p.x, 0]
   );
   ringCenterZ = sprueConeStartZ + sprueConeHeight * 0.75;
   polar = domain.patternPolarXY(4);
@@ -158,11 +158,11 @@ layoutFourSquare1(span) {
 musicBpm = 122;
 beatSeconds = 60 / musicBpm;
 barSeconds = 4 * beatSeconds;
-runBars = 80;
+runBars = 78;   // the story's 76 bars and two to rest on before it loops
 runSeconds = runBars * barSeconds;
 clock = time % runSeconds;
-stepBar = [0, 4, 8, 12, 16, 20, 24, 28, 32, 38, 42, 50, 56, 60, 64, 68, 74];
-captionAt = [0, 7.86885, 15.7377, 23.6066, 31.4754, 39.3443, 47.2131, 55.082, 62.9508, 74.7541, 82.623, 98.3607, 110.164, 118.033, 125.902, 133.77, 145.574];
+stepBar = [0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 46, 52, 56, 60, 64, 70];
+captionAt = [0, 7.86885, 15.7377, 23.6066, 31.4754, 39.3443, 47.2131, 55.082, 62.9508, 70.8197, 78.6885, 90.4918, 102.295, 110.164, 118.033, 125.902, 137.705];
 
 // Every animation starts fast and settles: a quadratic ease out.
 during(step, from, to) { return ease.outQuadratic(clamp((clock - captionAt[step - 1] - from * beatSeconds) / ((to - from) * beatSeconds), 0, 1)); }
@@ -182,7 +182,7 @@ printing = after(9, 5);
 printed = during(9, 5, 14);
 coats = (during(10, 4, 5) + during(10, 6, 7) + during(10, 8, 9) + during(10, 10, 11) + during(10, 12, 13)) / 5;
 sectioned = during(11, 4, 10);
-burned = during(11, 8, 28);
+burned = during(11, 8, 20);
 poured = after(12, 2);
 ladled = during(12, 1, 4);
 filled = during(12, 4, 20);
@@ -530,8 +530,8 @@ shedFront = clamp((shed * (treeHigh - treeLow + 60) - (treeHigh - treeAt.z)) / 6
 // The print is opaque, so only its outside is modelled: no lattice inside. It
 // is there only above the print's front, which sweeps down over the design.
 skinned = max(tree, -remap(sprueMountHole(), feedAt));
-pattern = max(skinned, -remap(sprueVents(), feedAt), printFront - treeAt.z);
-printAt = max(pattern, burnFront * cell * 0.75 - 0.5 - walls)
+printedPattern = max(skinned, -remap(sprueVents(), feedAt), printFront - treeAt.z);
+printAt = max(printedPattern, burnFront * cell * 0.75 - 0.5 - walls)
   + 1000 * (1 - printing) + (burned > 0.999 ? 1000 : 0);
 
 // The shell: the tree, offset, coat by coat. It stops below the cup's rim, where its edge is
@@ -600,7 +600,7 @@ peenTurn() {
 }
 peenedHere = remap(peenTurn(), bitAt) < peened ? 1 : 0;
 // Where a dimple is too small for the screen to show, it fades to the average shade rather than shimmering.
-peenedColor = steelGray * (0.93 + 0.16 * (dimples - 0.45) * texture.fadeDetail(dimpleSize));
+peenedColor = steelGray * (0.93 + 0.16 * (dimples - 0.45) * pattern.fadeDetail(dimpleSize));
 
 // The labels: the sprue library's own engraving, read here as ink where it would cut the surface.
 onFeed = feed < parts ? 1 : 0;
@@ -659,20 +659,24 @@ scan = clamp(scanC + scanY + scanM, 0, 1);
 scanColor = scanLight / max(scanC + scanY + scanM, 0.001);
 
 // The simulation: while the warp is worked out, the steel shows it as a finite element result does,
-// its stress in bands, signed: highest in the middle of the bow and falling to nothing at its ends,
-// as a bending moment does, so red in the middle and green at the ends as the bit bows one way,
-// blue in the middle as it bows the other. The displacement grows with the square of the distance
-// from the middle, so the stress is the full warp's share less the displacement's: 1 - (d/92)^2 at
-// the full warp. The colours grow with the warp, fall back to green as it reverses and grow again,
-// reversed, as it is inverted.
+// its stress in bands, signed. The stress is centred where each gate meets the part, since the gates
+// hold the bit as it bows, and falls away from there, red at the gates and green away from them as
+// the bit bows one way, blue at the gates as it bows the other. Round each gate it is a bow centred
+// there: the displacement grows with the square of the distance from the gate, so the stress is the
+// full warp's share less the displacement's, 1 - (d/92)^2 at the full warp; where the two overlap,
+// the larger counts. The colours grow with the warp, fall back to green as it reverses and grow
+// again, reversed, as it is inverted.
 feaShown = during(6, 3, 4) - during(6, 15, 16);
 feaFull = 0.5 * warpCurvature * 92 * 92;   // the wing tips' displacement at the full warp, in mm
-feaSigned = (warp < 0 ? -1 : 1) * max(abs(warp) - length(bowedAt - partAt) / feaFull, 0);
+upperGateMeets = [79, 0, gateSpread];      // where the upper gate meets the part, as branchGates has it
+feaFrom(c) { return max(abs(warp) - length(domain.bendXZ(partAt - c, bow) + c - partAt) / feaFull, 0); }
+feaSigned = (warp < 0 ? -1 : 1) * max(feaFrom(upperGateMeets), feaFrom(lowerGateAt));
+onBit = blank < min(stub, feed) ? 1 : 0;   // only the part shows it; the sprue and gates stay as designed
 feaBand = floor(clamp(0.5 + 0.5 * feaSigned, 0, 1) * 8.999) / 8;
 feaColor = [clamp(1.5 - abs(4 * feaBand - 3), 0, 1), clamp(1.5 - abs(4 * feaBand - 2), 0, 1), clamp(1.5 - abs(4 * feaBand - 1), 0, 1)];
 
-steel.color = tint(tint(designColor, castColor, poured), feaColor, feaShown) * (1 - 0.85 * steelHeat) * (1 + 0.8 * scanLight);
-steel.material = heatedBright(material.blend(material.blend(steelNow, material.make(0.5, 0, 1.5), feaShown), material.glowing(scanColor, 2.5), 0.9 * scan), steelCelsius, 1.5);
+steel.color = tint(tint(designColor, castColor, poured), feaColor, feaShown * onBit) * (1 - 0.85 * steelHeat) * (1 + 0.8 * scanLight);
+steel.material = heatedBright(material.blend(material.blend(steelNow, material.make(0.5, 0, 1.5), feaShown * onBit), material.glowing(scanColor, 2.5), 0.9 * scan), steelCelsius, 1.5);
 
 // The print is resin from its first layer.
 // The resin is opaque: a translucent one sends every ray through the viewer's
@@ -733,7 +737,7 @@ braze.material = heated(material.make(0.3, 1, 1.5), brazeCelsius);
 // from its step and computed only inside its own window.
 
 // The groove runs on unwrapped time, so it carries straight on across the loop: the patterns are one
-// and two bars long and the loop is 80 bars. The arrangement reads the bar within the loop.
+// and two bars long and the loop is 78 bars. The arrangement reads the bar within the loop.
 clk = seq.clock(time, musicBpm, 4, 0.56);
 loopClk = seq.clock(clock, musicBpm, 4, 0.56);
 rst = seq.rest;
@@ -745,11 +749,11 @@ playing(h, gate) { return [h.x, h.y * gate, h.z, h.w, h[4]]; }
 // The kit and the bass: in after the opening four bars, as the example brings them in after two;
 // thinned for the print and the shell; out for the furnace; the bass alone, low, under the pour;
 // back for the cooling and the finishing; out for the brazing.
-fullKit(h) { b = onsetBar(h); return max(between(b, 4, 32), max(between(b, 60, 76), 0)); }
-kickIn(h) { b = onsetBar(h); return max(fullKit(h), max(between(b, 32, 42), between(b, 56, 60))); }
-hatsIn(h) { b = onsetBar(h); return max(fullKit(h), max(between(b, 32, 38), between(b, 56, 60))); }
-bassIn(h) { b = onsetBar(h); return max(between(b, 4, 42), between(b, 50, 76)); }
-keysIn(h) { b = onsetBar(h); return between(b, 0, 80); }
+fullKit(h) { b = onsetBar(h); return max(between(b, 4, 32), max(between(b, 56, 72), 0)); }
+kickIn(h) { b = onsetBar(h); return max(fullKit(h), max(between(b, 32, 40), between(b, 52, 56))); }
+hatsIn(h) { b = onsetBar(h); return max(fullKit(h), max(between(b, 32, 36), between(b, 52, 56))); }
+bassIn(h) { b = onsetBar(h); return max(between(b, 4, 40), between(b, 46, 72)); }
+keysIn(h) { b = onsetBar(h); return between(b, 0, 76); }
 
 // --- Drums: one value per sixteenth, 0 = rest, 1-9 = velocity (the example's patterns) ---
 kickPat = [9, 0, 0, 0, 9, 0, 0, 0, 9, 0, 0, 0, 9, 0, 0, 4];
@@ -770,7 +774,7 @@ hatO = seq.play(clk, openPat, (h) { return drum.hatOpen(playing(h, fullKit(h))) 
 // and a touch of skin noise, so they sit under the music rather than sing over it. A two-bar
 // tumbao: open tones on four, the slap on two, the low head on one and three to hold the pulse,
 // and a fill at the end of the second bar. ---
-congaIn(h) { b = onsetBar(h); return max(between(b, 43, 64), between(b, 74, 80)); }
+congaIn(h) { b = onsetBar(h); return max(between(b, 41, 60), between(b, 70, 76)); }
 pourHeat = max(max(0.3 * fired, 0.5 * ladled) * (1 - filled), filled * exp(-coolingSeconds / steelCoolingSeconds));   // the furnace's and the ladle's heat hand over to the fill's
 congaLevel = clamp(max(pourHeat, 0.3 * torched), 0, 1);   // the brazing's reprise, 10 dB down
 conga(h, tune) {
@@ -793,6 +797,14 @@ onPulse(h) { return seq.wrap(h.z, 8) < 0.5 ? pulseLift : 1; }
 congas = (seq.play(clk, congaHighPat, (h) { return conga(playing(h, congaIn(h)), synth.mtof(64)); }, 1.2)
   + seq.play(clk, congaLowPat, (h) { return conga(playing(h, congaIn(h)), synth.mtof(57)) * onPulse(h); }, 1.2)
   + seq.play(clk, slapPat, (h) { return slap(playing(h, congaIn(h)), synth.mtof(64)); }, 0.5)) * congaLevel;
+
+// --- Shaker: the pour's hiss, with the congas. Every sixteenth, on the groove's swing, the offbeat
+// eighths pushed. It comes in with the ladle and goes as the steel cools, at the heat's own rate. ---
+shakerIn(h) { b = onsetBar(h); return between(b, 46, 60); }
+shakerLevel = ladled * exp(-coolingSeconds / steelCoolingSeconds);
+shakerPat = [4, 2, 7, 3, 4, 2, 7, 3, 4, 2, 7, 3, 4, 2, 7, 3];
+shake(h) { return synth.noiseHP(h.x) * synth.ad(h.x, 0.006, 0.035) * h.y; }
+shaker = shakerLevel > 0.001 ? seq.play(clk, shakerPat, (h) { return shake(seq.humanize(playing(h, shakerIn(h)), 0.25)); }, 0.25) * shakerLevel : 0;
 
 // --- Bass: [MIDI note, velocity 1-9, length in steps], two bars (the example's line) ---
 bassPat = [[33, 9, 2], rst, rst, [33, 6, 1], rst, rst, [45, 8, 1], rst,
@@ -846,10 +858,10 @@ stab(h) {
     : (b < 8 ? additive(k, synth.triPartials, 4000, 0.01, 0.4, 0.5, 0.3) * 1.2
     : (b < 20 ? fmChord(k, 1)
     : (b < 32 ? additive(k, clavParts, 2600, 0.003, 0.12, 0.25, 0.08)
-    : (b < 38 ? fmChord(k, 2)
-    : (b < 56 ? additive(k, organParts, 3200 - 2800 * shellDark, 0.01, 0.5, 0.8, 0.12) * 0.75
-    : (b < 68 ? additive(k, sawParts, 1500, 0.004, 0.2, 0.35, 0.1)
-    : (b < 74 ? fmChord(k, 0)
+    : (b < 36 ? fmChord(k, 2)
+    : (b < 52 ? additive(k, organParts, 3200 - 2800 * shellDark, 0.01, 0.5, 0.8, 0.12) * 0.75
+    : (b < 64 ? additive(k, sawParts, 1500, 0.004, 0.2, 0.35, 0.1)
+    : (b < 70 ? fmChord(k, 0)
     : fmChord(k, 3) * 0.7))))))));
 }
 keys = seq.playNotes(clk, keysPat, stab, 0.4);
@@ -859,7 +871,8 @@ keys = seq.playNotes(clk, keysPat, stab, 0.4);
 window(a, b, fade) { return clamp((clock - a) / fade, 0, 1) * clamp((b - clock) / fade, 0, 1); }
 cue(step, beats) { return captionAt[step - 1] + beats * beatSeconds; }
 pourHush = window(cue(12, 2), cue(13, 4), 2);
-cutoff = (350 + 1800 * (0.5 - 0.5 * cos(tau * clock / (4 * barSeconds)))) * (1 - 0.75 * shellDark);
+// The sweep runs on unwrapped time, as the groove does, so it carries on across the loop's seam.
+cutoff = (350 + 1800 * (0.5 - 0.5 * cos(tau * time / (4 * barSeconds)))) * (1 - 0.75 * shellDark);
 padFilter = synth.lowpass(cutoff, 2.5);
 pad = (synth.filtered(synth.mtof(45), time, synth.sawPartials, padFilter) + synth.filtered(synth.mtof(52) * 1.003, time, synth.sawPartials, padFilter)) * synth.ad(time, 1.5, 1e9) * (1 + 0.4 * pourHush);
 
@@ -1002,7 +1015,7 @@ shatter = burned > 0.001 && burned < 0.999 ? arps(at(11, 10), at(11, 20), 8, 8, 
 // 12. The pour: low and slow. A deep swell as the ladle appears, the congas carrying the fill, and
 // a sub-bass drone breathing with the surface's ripples, one every two beats.
 ladleCue = cue(12, 2);
-ladleSwell = clock > ladleCue && clock < ladleCue + 4 ? sin(synth.glide(45, 55, 1, clock - ladleCue)) * synth.ad(clock - ladleCue, 1, 1.2) * 0.22 : 0;
+ladleSwell = clock > ladleCue && clock < ladleCue + 4 ? sin(synth.glide(45, 55, 1, clock - ladleCue)) * synth.ad(clock - ladleCue, 1, 1.2) * 0.44 : 0;
 droneLevel = window(cue(12, 3), cue(13, 6), 2);
 breath = 0.75 + 0.25 * rippling * sin(tau * clock / (2 * beatSeconds));
 // The steel's voice: the same A an octave and two above the drone, with a few soft partials, so it
@@ -1019,8 +1032,11 @@ shedAt = cue(14, 2);
 debris = shed > 0.001 && shed < 0.999 ? arp(at(14, 4), 16, 1, -1, 81, 0.12) * 0.055 : 0;
 
 // 15. The finishing: the saw rasping up and down on the sixteenths, a run rising as the rest of the
-// tree leaves, and the grinder: one tone repeating, dum di-di, an eighth and two sixteenths on
-// every beat, steady for as long as it grinds and ending on a dum on the next bar's downbeat.
+// tree leaves, and the grinder: dum di-di, an eighth and two sixteenths on every beat, steady for
+// as long as it grinds and ending on a dum on the next bar's downbeat. It starts on one tone, E5,
+// and builds a chord for as long as it grinds, a higher note added each beat: G, A, C, then the
+// same again an octave up, all eight on the last dum. It grows quieter as it grows: the chord is
+// kept to one tone's loudness however many notes it has, and falls to 40% by the last dum.
 sawStroke(age, f) {
   x = tau * f * age;
   return (sin(x) + 0.5 * sin(2 * x) + 0.33 * sin(3 * x) + 0.25 * sin(4 * x) + 0.2 * sin(5 * x)) * synth.ad(age, 0.015, 0.16) * (age >= 0 ? 1 : 0);
@@ -1033,15 +1049,29 @@ grindEnd = at(15, 16);   // the next bar's downbeat, where the figure lands on i
 // one before a hit. Three strokes sound together, so each has died away before it is dropped.
 grindHit(s) { pos = seq.wrap(s, 4); return pos > 0.5 && pos < 1.5 ? s - 1 : s; }
 grindBefore(k) { pos = seq.wrap(k, 4); return pos > 1.5 && pos < 2.5 ? k - 2 : k - 1; }
+// The chord after `added` beats: E5 and the first `added` of G5, A5, C6, E6, G6, A6 and C7, each a
+// little under the E, scaled by the root of its power so that it is no louder than the E alone.
+grindChord(age, added) {
+  return (sawStroke(age, synth.mtof(76))
+    + (added > 0.5 ? 0.6 * sawStroke(age, synth.mtof(79)) : 0)
+    + (added > 1.5 ? 0.6 * sawStroke(age, synth.mtof(81)) : 0)
+    + (added > 2.5 ? 0.6 * sawStroke(age, synth.mtof(84)) : 0)
+    + (added > 3.5 ? 0.6 * sawStroke(age, synth.mtof(88)) : 0)
+    + (added > 4.5 ? 0.6 * sawStroke(age, synth.mtof(91)) : 0)
+    + (added > 5.5 ? 0.6 * sawStroke(age, synth.mtof(93)) : 0)
+    + (added > 6.5 ? 0.6 * sawStroke(age, synth.mtof(96)) : 0)) / sqrt(1 + 0.36 * min(added, 7));
+}
+// The grinder's level: full at its first dum, falling evenly to 40% at its last.
+grindLevel(k) { return 1 - 0.6 * clamp((k - grindStart) / (grindEnd - grindStart), 0, 1); }
 grindVoice(k) {
   accent = seq.wrap(k, 4) < 0.5 ? 1 : 0.7;   // the dum a little harder than the di-di
-  return k >= grindStart && k < grindEnd ? sawStroke(clock - seq.onset(loopClk, k), synth.mtof(76)) * accent : 0;
+  return k >= grindStart && k < grindEnd ? grindChord(clock - seq.onset(loopClk, k), floor((k - grindStart) / 4)) * accent * grindLevel(k) : 0;
 }
 grind0 = grindHit(floor(loopClk.w));
 grind1 = grindBefore(grind0);
 grindRun = loopClk.w >= grindStart && loopClk.w < grindEnd + 4 ? grindVoice(grind0) + grindVoice(grind1) + grindVoice(grindBefore(grind1)) : 0;
 grindLastAge = clock - seq.onset(loopClk, grindEnd);
-grindLast = loopClk.w >= grindEnd && grindLastAge < 1.2 ? sawStroke(grindLastAge, synth.mtof(76)) : 0;   // left to ring out
+grindLast = loopClk.w >= grindEnd && grindLastAge < 1.2 ? grindChord(grindLastAge, 7) * grindLevel(grindEnd) : 0;   // left to ring out
 grindSound = (grindRun + grindLast) * 0.07;
 
 // 16. Shot peening: a patter of falling runs, high and quick, a light kick under every note,
@@ -1068,7 +1098,7 @@ torchArea = duringArea(17, 8, 9) - (torchCool - 2.5 * (1 - exp(-torchCool / 2.5)
 torchPhase = tau * synth.mtof(52) * (torchSeconds + 0.5 * torchArea);
 torchSound = torched > 0.001 ? (sin(torchPhase) + 0.3 * sin(2 * torchPhase)) * clamp(torched * 2, 0, 1) * 0.06 : 0;
 sparkle = rebrazed > 0.001 && rebrazed < 0.999 ? arps(at(17, 10), at(17, 14), 4, 4, 1, 1, 81, 0.05) * 0.04 : 0;
-chordAt = 78 * barSeconds;
+chordAt = 74 * barSeconds;
 // The chord rings on across the loop's seam: its age is counted round the loop.
 chordAge = seq.wrap(clock - chordAt, runSeconds);
 bellNote = (lag, note) { return chordAge > lag && chordAge < lag + 5 ? tone(0, chordAge - lag, 2, synth.mtof(note), 0.6) * 0.06 : 0; };
@@ -1076,13 +1106,13 @@ endChord = chordAge < 6 ? bellNote(0, 69) + bellNote(0.08, 72) + bellNote(0.16, 
 
 // --- The mix: the example's, with the effects placed round it; a fade at each end of the loop ---
 center = kick * 0.85 + snare * 0.45 + clap * 0.35 + bass * 0.8 + congas * 0.7;
-mixed = synth.pan(center, 0) + synth.pan(hatC * 0.5 + hatO * 0.35, 0.35) + synth.pan(keys * 0.3, -0.3) + synth.pan(pad * 0.07, -0.6) + synth.pan(pad * 0.07, 0.6);
+mixed = synth.pan(center, 0) + synth.pan(hatC * 0.5 + hatO * 0.35, 0.35) + synth.pan(shaker * 1.0, -0.35) + synth.pan(keys * 0.3, -0.3) + synth.pan(pad * 0.07, -0.6) + synth.pan(pad * 0.07, 0.6);
 effectsMid = inserts + sprueSound + coatSound + ladleSwell + endChord + stamps + seating + peenKick;
 effectsWide = blips + serialBleeps + shatter + crackle + debris + shotSound + sparkle + printSound + sawSound + grindSound;
 air = turnArp + sliceSound + liftArp + returnArp;
-cueGain = 2.0;   // the special tones, 6 dB up on the groove; the pour's sub-bass drone is left where it was
+cueGain = 2.0;   // the special tones, 6 dB up on the groove; the pour's drone, outside it, is 6 dB up on its own
 placed = (synth.pan(effectsMid, 0) + synth.pan(effectsWide, 0.25) + synth.pan(effectsWide, -0.25) + synth.pan(air, -0.15) + synth.pan(gateSound + fanSound, 0.3) + synth.pan(warpTone + torchSound, 0)) * cueGain
-  + synth.pan(drone, 0);
+  + synth.pan(drone * 2, 0);
 loopFade = clamp(time / 0.3, 0, 1);      // only the very start; the loop's seam plays straight through
 left = (mixed.x + placed.x) * loopFade;
 right = (mixed.y + placed.y) * loopFade;

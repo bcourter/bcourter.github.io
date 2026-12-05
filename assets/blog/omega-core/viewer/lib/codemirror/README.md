@@ -17,7 +17,7 @@ You only need to rebuild if you're:
 ## How to rebuild
 
 ```sh
-cd examples/viewer/vendor/codemirror
+cd examples/viewer/lib/codemirror
 npm install
 npm run build
 git add codemirror.js package-lock.json
@@ -25,6 +25,6 @@ git add codemirror.js package-lock.json
 
 The only two files that matter at runtime are `codemirror.js` and the importmap
 entry in [index.html](../../index.html) that points at it
-(`"codemirror": "./vendor/codemirror/codemirror.js"`).
+(`"codemirror": "./lib/codemirror/codemirror.js"`).
 
 `node_modules/` and any other build artifacts are git-ignored.

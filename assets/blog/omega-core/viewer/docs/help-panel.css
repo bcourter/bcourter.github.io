@@ -96,6 +96,46 @@ button.omega-menu-item {
     padding-left: 24px;
 }
 
+/* A library with sub-pages (lattice ▸ beam, honeycomb, …) opens a flyout on
+ * hover, or on a click for touch. The Help button sits in the editor bar at
+ * the left of the window, so flyouts open to the right, over the canvas. */
+.omega-menu-flyout {
+    position: relative;
+}
+
+.omega-menu-flyout-trigger {
+    justify-content: space-between;
+}
+
+.omega-menu-flyout-arrow {
+    color: #666;
+    font-size: 9px;
+}
+
+.omega-menu-flyout-panel {
+    display: none;
+    position: absolute;
+    top: -5px;
+    left: 100%;
+    background: #171717;
+    border: 1px solid #2d2d2d;
+    border-radius: 6px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.7);
+    min-width: 160px;
+    padding: 4px 0;
+}
+
+.omega-menu-flyout:hover > .omega-menu-flyout-panel,
+.omega-menu-flyout.open > .omega-menu-flyout-panel {
+    display: block;
+}
+
+.omega-menu-flyout:hover > .omega-menu-flyout-trigger,
+.omega-menu-flyout.open > .omega-menu-flyout-trigger {
+    background: #222;
+    color: #e0e0e0;
+}
+
 /* ── Panel frame ── */
 
 .app-panel {

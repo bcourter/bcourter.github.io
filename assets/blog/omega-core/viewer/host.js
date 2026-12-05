@@ -10,6 +10,21 @@
 
 export const editable = false;
 
+// A page that compiles nothing saves nothing (see host.js).
+export const saves = false;
+
+// attach is where a host adds to the page (see host.js). This one adds nothing.
+export function attach(_page) {}
+
+// A page that compiles nothing meshes nothing (see host.js).
+export const serverMeshing = false;
+export const meshPlans = false;
+export const bodyTapes = false;
+
+export function exportPlan(_request) {
+    return Promise.reject(new Error("this page slices no export plan"));
+}
+
 let examples = null;        // the index, once read
 const fields = new Map();   // source -> the field bundle it compiled to
 

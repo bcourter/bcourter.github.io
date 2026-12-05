@@ -1,5 +1,5 @@
 // The fidget rest device: an omega tape drawn in the page by fidget's own GPU
-// pipeline (fidget-wgpu compiled to wasm, vendor/fidget-wgpu, built by
+// pipeline (fidget-wgpu compiled to wasm, lib/fidget-wgpu, built by
 // tool/build-fidget.sh), from the viewer's camera, and lit as the standard frame
 // lights a hit.
 //
@@ -35,16 +35,16 @@ let light = null;
 
 async function initOnce() {
   if (!navigator.gpu) throw new Error("this browser has no WebGPU");
-  module ??= await import("../vendor/fidget-wgpu/fidget_wgpu.js").catch(() => {
+  module ??= await import("../lib/fidget-wgpu/fidget_wgpu.js").catch(() => {
     console.log(
-      `[fidget-gpu] /vendor/fidget-wgpu/fidget_wgpu.js is not built.\n` +
+      `[fidget-gpu] /lib/fidget-wgpu/fidget_wgpu.js is not built.\n` +
       `To build fidget-wgpu:\n` +
       `  1. Install the Rust WebAssembly target and the wasm-bindgen-cli that\n` +
       `     internal/fidget/internal/wgpu-web/Cargo.lock names:\n` +
       `       rustup target add wasm32-unknown-unknown\n` +
       `       cargo install wasm-bindgen-cli --version <the lock's wasm-bindgen>\n` +
       `  2. Build the bundle from the omega-core root:\n` +
-      `       ./tool/build-fidget.sh --wasm-out examples/viewer/vendor\n` +
+      `       ./tool/build-fidget.sh --wasm-out examples/viewer/lib\n` +
       `  3. Reload this page.`
     );
     throw new Error("fidget-wgpu is not built; see browser console for build instructions");

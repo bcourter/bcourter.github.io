@@ -157,6 +157,14 @@ html {
     min-width: 0;
 }
 
+/* The Omega mark: black on a white disc in the file, shown white on the bar. */
+#omega-logo {
+    width: 24px;
+    height: 24px;
+    flex-shrink: 0;
+    filter: invert(1);
+}
+
 #btn-toggle-code {
     display: inline-flex;
     align-items: center;
@@ -919,30 +927,6 @@ body.resizing #stl-canvas-container {
     display: none;
 }
 
-#animation-time-input {
-    color: #d1d1d1;
-    font-family: 'IBM Plex Mono', monospace;
-    font-size: 12px;
-    width: 64px;
-    text-align: right;
-    padding: 3px 4px;
-    background: #1e1e1e;
-    border: 1px solid #2d2d2d;
-    border-radius: 4px;
-    outline: none;
-    -moz-appearance: textfield;
-}
-
-#animation-time-input::-webkit-outer-spin-button,
-#animation-time-input::-webkit-inner-spin-button {
-    -webkit-appearance: none;
-}
-
-#animation-time-input:not([readonly]) {
-    border-color: #888;
-    background: #252525;
-}
-
 .anim-btns {
     display: flex;
     gap: 6px;
@@ -1213,6 +1197,11 @@ body.read-only-host #btn-point-normal-select,
 body.read-only-host #mesh-import-panel,
 body.read-only-host #stl-bounds-panel,
 body.read-only-host #material-panel {
+    display: none;
+}
+
+/* A host that keeps no documents offers no Save As (host.js, `saves`). */
+body.no-save-host #btn-save-as {
     display: none;
 }
 

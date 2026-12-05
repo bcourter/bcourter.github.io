@@ -108,17 +108,34 @@
 // Exports runClientShapeMC for apps that mesh outside the panel. Styles are
 // export-panel.css; the markup is export-panel-markup.js, injected at init
 // when the app's #stl-bounds-panel is empty.
-const runMarchingCubes = async () => { throw new Error("Browser MC unavailable in standalone viewer"); };
-const detectAutoBBox = async () => null;
-const applyBooleanOp = null, applyMeshDeclTransform = null, geometryToBinaryStl = null, geometryToManifold = null, getManifoldModule = null, manifoldMeshToGeometry = null, parseStlGeometry = null;
 import { showNotification } from "../ui/notification.js";
 import eventManager from "../ui/event-manager.js";
 import { EXPORT_PANEL_MARKUP } from "./export-panel-markup.js";
-const FidgetWasm = null;
 import { ProgressBar } from "../ui/progress-bar.js";
-const weldStl = null, writeThreeMf = null;
 import { paletteColor, rgbToHex } from "./body-palette.js";
 import { unzipSync, zipSync } from "three/addons/libs/fflate.module.js";
+
+// The browser's meshers (../mesh/browser-meshing.js) are not imported here: a page `gsl export`
+// wrote has no Manifold to load. A host that edits loads them and hands them over with
+// useBrowserMeshing; until then nothing here meshes in the browser.
+let runMarchingCubes = async () => { throw new Error("the browser's meshers are not loaded"); };
+let detectAutoBBox = async () => null;
+let applyBooleanOp = null, applyMeshDeclTransform = null, geometryToBinaryStl = null, geometryToManifold = null, getManifoldModule = null, manifoldMeshToGeometry = null, parseStlGeometry = null;
+let FidgetWasm = null;
+let weldStl = null, writeThreeMf = null;
+let meshingLoaded = Promise.resolve();
+
+// useBrowserMeshing takes the browser's meshers, or a promise of them, as
+// ../mesh/browser-meshing.js exports them. An export waits for the promise.
+export function useBrowserMeshing(meshing) {
+    meshingLoaded = Promise.resolve(meshing).then((m) => {
+        ({
+            runMarchingCubes, detectAutoBBox, applyBooleanOp, applyMeshDeclTransform, geometryToBinaryStl,
+            geometryToManifold, getManifoldModule, manifoldMeshToGeometry, parseStlGeometry, FidgetWasm,
+            weldStl, writeThreeMf,
+        } = m);
+    });
+}
 
 let deps = {};
 let meshExportInFlight = false;
@@ -1066,6 +1083,7 @@ export function initExportPanel(hooks) {
     // ── Export ──
     btnExport.addEventListener('click', async () => {
         if (btnExport.classList.contains('unavailable')) return;
+        await meshingLoaded;
         if (formatSelect.value === 'tape') return deps.onSaveTape();
         if (formatSelect.value === 'tape-json') return deps.onSaveTapeJson();
         if (formatSelect.value === 'page') return deps.onExportPage();

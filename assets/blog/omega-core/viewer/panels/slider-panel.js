@@ -166,9 +166,9 @@ function renderSliderPanel(allSliders, uiControls = []) {
     deps.audioSystem?.setSliderMap(audioSliderMap);
 
     if (!sliders.length && !colours.length) {
-        // No qualifying variables — clear the slider rows but leave
-        // the panel itself visible: it also hosts the always-relevant
-        // animation clock controls below the slider list.
+        // No qualifying variables — clear the slider rows. The panel
+        // also hosts the animation clock controls below the slider list,
+        // so main.js decides whether it shows (showParameters).
         sliderPanelBody.innerHTML = '';
         sliderDragging.clear();
         sliderAnim.clear();

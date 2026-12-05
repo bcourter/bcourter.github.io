@@ -2,7 +2,7 @@ import { registerHooks } from 'node:module';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-const codemirrorUrl = new URL('../vendor/codemirror/codemirror.js', import.meta.url).href;
+const codemirrorUrl = new URL('../lib/codemirror/codemirror.js', import.meta.url).href;
 registerHooks({
   resolve(specifier, context, nextResolve) {
     if (specifier === 'codemirror') {
@@ -17,7 +17,7 @@ const {
   linter,
   setDiagnostics,
   forEachDiagnostic,
-} = await import('../vendor/codemirror/codemirror.js');
+} = await import('../lib/codemirror/codemirror.js');
 
 const {
   formatErrorBody,

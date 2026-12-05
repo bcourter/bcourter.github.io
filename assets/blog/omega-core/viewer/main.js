@@ -9,6 +9,12 @@ import { createCaptions } from "./ui/captions.js";
 import {
     updateShader,
     setParts,
+    setSpinodoidBinding,
+    getSpinodoidHash,
+    getCurrentSDFContext,
+    getComputeDevice,
+    getRawGPUDevice,
+    makeExportSdfContext,
     setShapeColor,
     setSelectedShape,
     setFieldEnabled,
@@ -84,8 +90,8 @@ import {
 } from "./editor/editor-tab.js";
 import { initHelpPanel } from "./docs/help-panel.js";
 import { initSliderPanel, renderSliderPanel, sliderAnimTick, previewColor } from "./panels/slider-panel.js";
-import { initMeshImport } from "./panels/mesh-import.js";
-import { initExportPanel, setAudioAvailable } from "./panels/export-panel.js";
+import { initMeshImport, useBrowserMeshing as useImportMeshing } from "./panels/mesh-import.js";
+import { initExportPanel, setAudioAvailable, useBrowserMeshing as useExportMeshing } from "./panels/export-panel.js";
 import { initBodyPanel, setBodies, pickBody, materialVariables, getVisibleBodies, getBodyStates } from "./panels/body-panel.js";
 
 const clientId = (typeof crypto !== "undefined" && crypto.randomUUID)
@@ -126,6 +132,10 @@ const btnSaveCancel = document.getElementById("btn-save-cancel");
 // as it was exported: style.css hides what would change or save it, and the editor is read-only.
 document.body.classList.toggle("read-only-host", !host.editable);
 
+// A host that keeps no documents (its `saves` is false) has nowhere to save one: style.css hides
+// Save As.
+document.body.classList.toggle("no-save-host", !host.saves);
+
 // ?embed on the address is a page set into another one, as a frame in an article: it shows the one
 // document its address names (?file=), so there is no menu of documents, and no top bar to hold it.
 // The Code button joins the viewport's own buttons, above Fullscreen, and what stands over the code
@@ -160,6 +170,13 @@ function markDirty() {
     if (!suppressDirty) {
         setDirty(true);
     }
+}
+
+// The document's file name without its folder (brick.gsl for material/brick.gsl), for the files it
+// downloads.
+function documentFileName() {
+    const name = currentExampleName || "model.gsl";
+    return name.slice(name.lastIndexOf("/") + 1);
 }
 
 function defaultSaveCopyName(name) {
@@ -241,6 +258,7 @@ async function submitSaveAs() {
         const data = await host.saveExample(name, source);
         const savedName = data.name || name;
         currentExampleName = savedName;
+        showDocumentInAddress(savedName, "replace");
         await refreshExampleList(savedName);
         setDirty(false);
         closeSaveAsPopover();
@@ -283,6 +301,17 @@ document.addEventListener("click", (e) => {
 
 // ── Error Formatting & Diagnostics ──
 
+// The quick fixes a host offers on an error in the editor: a function from the error's text to
+// [{ name, apply }], which show as links in the error's tooltip. None until a host sets one in
+// its attach (page.setErrorActions).
+let errorActions = null;
+
+// withErrorActions gives each error entry the host's quick fixes.
+function withErrorActions(entries) {
+    if (!errorActions) return entries;
+    return entries.map((e) => ({ ...e, actions: errorActions(e.message) }));
+}
+
 eventManager.addListener("canvas/errors", (payload) => {
     markCompileResolved();
     stopErrorTimer();
@@ -311,7 +340,7 @@ eventManager.addListener("canvas/errors", (payload) => {
     hasActiveError = true;
     currentWarnings = warnings;
     setPendingWarnings("GSL", warningsToEditorEntries(warnings));
-    setPendingError("GSL", entries);
+    setPendingError("GSL", withErrorActions(entries));
     syncWarningBanner();
     showError(joined, false);
 });
@@ -328,12 +357,12 @@ eventManager.addListener("error", (event) => {
     if (!event.wgsl) return;
     const probably = event.message.match(/probably line (\d+)/);
     const line = probably ? +probably[1] : 1;
-    setPendingError("WGSL", [{
+    setPendingError("WGSL", withErrorActions([{
         line, col: 1, length: 1,
         severity: "error",
         message: event.message,
         actions: [],
-    }]);
+    }]));
 });
 
 // ── 3D Gizmos & Shape Picking ──
@@ -385,6 +414,8 @@ eventManager.addListener("canvas/update-shader", (event) => {
         currentWGSL = wgsl;
         currentShapeLocations = event.shapeLocations || [];
         setParts(event.parts || []);
+        // The spinodoid tables the shader reads, from a host that bakes them.
+        setSpinodoidBinding(event.spinodoidBinding);
         updateShader(
             wgsl,
             event.shapeCount || 1,
@@ -419,6 +450,8 @@ eventManager.addListener("canvas/update-shader", (event) => {
         applyDuration(event.duration);
 
         const decls = event.meshDecls || [];
+        lastMeshDecls = decls;
+        previewBodies = event.bodies || null;
         const unknowns = syncMeshInstances(decls);
         if (unknowns.length > 0) {
             hasActiveError = true;
@@ -429,6 +462,10 @@ eventManager.addListener("canvas/update-shader", (event) => {
         syncUiControls(event.uiControls || []);
 
         renderSliderPanel(event.sliders || [], event.uiControls || []);
+
+        // A document the clock changes nothing in has no Time slider or
+        // transport, and without sliders or colours either, no Parameters panel.
+        showParameters(event.usesTime !== false);
 
         if (currentTab === "WGSL") {
             suppressDirty = true;
@@ -484,7 +521,7 @@ async function compileGsl(source) {
     showNotification(false, "Compiling...");
 
     try {
-        const { ok, status, data } = await host.compile({ id: reqId, clientId, source, analyticNormals });
+        const { ok, status, data } = await host.compile({ id: reqId, clientId, source, analyticNormals, spinodoidHash: getSpinodoidHash() });
         if (reqId !== latestCompileID) return;
 
         if (!ok || (data.errors && data.errors.length > 0)) {
@@ -594,7 +631,7 @@ async function requestStlExport(detail, surfaceBbox, algo, format = "stl", displ
         const blob = await res.blob();
         const url = URL.createObjectURL(blob);
         const a = document.createElement("a");
-        const baseName = (currentExampleName || "model.gsl").replace(/\.gsl$/i, "");
+        const baseName = documentFileName().replace(/\.gsl$/i, "");
         a.href = url;
         a.download = `${baseName}.${fileExt}`;
         document.body.appendChild(a);
@@ -620,7 +657,7 @@ async function exportAudio(seconds) {
     showNotification(false, `Rendering ${seconds} s of audio...`, true);
     try {
         const blob = await audioSystem.renderWav(seconds);
-        const fileName = (currentExampleName || "model.gsl").replace(/\.gsl$/i, "") + ".wav";
+        const fileName = documentFileName().replace(/\.gsl$/i, "") + ".wav";
         const url = URL.createObjectURL(blob);
         const a = document.createElement("a");
         a.href = url;
@@ -693,7 +730,7 @@ async function saveTape(format) {
     showNotification(false, json ? "Exporting tape (JSON)..." : "Exporting tape...", true);
     try {
         const bytes = await host.tape({ id: `tape-${++tapeCount}`, clientId, source, format });
-        const fileName = (currentExampleName || "model.gsl").replace(/\.gsl$/i, "") + (json ? ".tape.json" : ".tape");
+        const fileName = documentFileName().replace(/\.gsl$/i, "") + (json ? ".tape.json" : ".tape");
         const url = URL.createObjectURL(new Blob([bytes], { type: json ? "application/json" : "application/octet-stream" }));
         const a = document.createElement("a");
         a.href = url;
@@ -1051,22 +1088,97 @@ if (host.editable) initMeshImport({
     dropTarget: document.getElementById("canvas-container"),
 });
 
+// A program that returns meshes sends its returns with the compile answer (bodies): each maps
+// to its shader slots and its mesh() placements, which are numbered apart. The last compile's,
+// and its mesh() placements, for the exports below.
+let previewBodies = null;
+let lastMeshDecls = [];
+
+// The bodies an export should mesh: the Bodies panel's visible ones, by 1-based return index, or
+// null when none is hidden and the export takes every body.
+function visibleExportShapes() {
+    const visible = getVisibleBodies().map((b) => b.index);
+    return visible.length === getBodyStates().length ? null : visible;
+}
+
+// The visible bodies with their return index, name, shader slots, mesh() placements and color,
+// so an export can mesh each apart and a 3MF can color it.
+function visibleExportBodies() {
+    return getVisibleBodies().map((b) => ({
+        index: b.index,
+        name: b.name,
+        slots: b.slots,
+        meshDecls: previewBodies ? lastMeshDecls.filter((d) => d.shapeIndex === b.index) : [],
+        color: b.color,
+    }));
+}
+
+// requestExportPlan asks the host to slice the document into an export plan, for the panel's
+// marching cubes in the browser. The panel waits for the plan as a canvas/export-plan event.
+function requestExportPlan(_path, request) {
+    host.exportPlan({ ...request, clientId })
+        .then((plan) => eventManager.dispatchEvent("canvas/export-plan", plan))
+        .catch((err) => eventManager.dispatchEvent("canvas/export-plan", { error: err instanceof Error ? err.message : String(err) }));
+    return true;
+}
+
+// requestBodyTape asks the host for the document's tape, or one return's alone (body) over its
+// own box, for the panel's dual contouring in the browser. levelSets has the tape carry each
+// vdbSdf's baked level set.
+let bodyTapeCount = 0;
+function requestBodyTape({ body = 0, box = null, levelSets = false } = {}) {
+    const source = getGslSourceForServer();
+    if (!source || source.trim() === "") return Promise.reject(new Error("no code to export"));
+    return host.tape({
+        id: `tape-body-${++bodyTapeCount}`,
+        clientId,
+        source,
+        worldExtent: getWorldExtent(),
+        ...(body > 0 ? { body } : {}),
+        ...(box ? { surfaceBbox: box } : {}),
+        ...(levelSets ? { levelSets: true } : {}),
+    });
+}
+
 if (host.editable) initExportPanel({
     getMeshGeometry,
     getWorldExtent,
     getSource: getGslSourceForServer,
     clearError,
-    onServerExport: (detail, surfaceBbox, _bodyBoxes, algo, format, displace) => {
-        return requestStlExport(detail, surfaceBbox, algo, format, displace);
-    },
-    serverMarchingCubes: true,
-    serverFoldRepair: true,
-    serverFormats: true,
+    getVisibleShapes: visibleExportShapes,
+    getExportBodies: visibleExportBodies,
+    // The browser's meshers, where the host can feed them: marching cubes needs the document
+    // sliced into an export plan, dual contouring a tape for each body.
+    ...(host.meshPlans ? {
+        getSdfContext: getCurrentSDFContext,
+        getComputeDevice,
+        getRawGPUDevice,
+        makeSdfContext: makeExportSdfContext,
+        send: requestExportPlan,
+    } : {}),
+    ...(host.bodyTapes ? { getTape: requestBodyTape } : {}),
+    // The server's meshers, where the host has them.
+    ...(host.serverMeshing ? {
+        onServerExport: (detail, surfaceBbox, _bodyBoxes, algo, format, displace) => {
+            return requestStlExport(detail, surfaceBbox, algo, format, displace);
+        },
+        serverMarchingCubes: true,
+        serverFoldRepair: true,
+        serverFormats: true,
+    } : {}),
     onSaveTape: () => saveTape(),
     onSaveTapeJson: () => saveTape("json"),
     onExportPage: exportPage,
     onExportAudio: exportAudio,
 });
+
+// The browser's meshers are loaded only for a host that can feed one of them, and handed to the
+// panels that use them: Export, and Imports for its check that a mesh is manifold.
+if (host.editable && (host.meshPlans || host.bodyTapes)) {
+    const meshing = import("./mesh/browser-meshing.js");
+    useExportMeshing(meshing);
+    useImportMeshing(meshing);
+}
 
 // ── Bodies Panel ──
 // The body list, its colours and the swatch grid live in panels/body-panel.js;
@@ -1103,7 +1215,7 @@ initBodyPanel({
 
 eventManager.addListener("shapes/detected", (event) => {
     const names = event.names || [];
-    setBodies(Array.from({ length: event.count || 0 }, (_, i) => names[i] || ""));
+    setBodies(Array.from({ length: event.count || 0 }, (_, i) => names[i] || ""), previewBodies);
 });
 
 // ── Parameters Panel: Animation Transport & Audio ──
@@ -1313,6 +1425,21 @@ function applyDuration(duration) {
         animEndTimeInput.value = String(seconds);
         timeRange.max = String(seconds);
     }
+}
+
+// The Time slider and the transport under it show only for a document that
+// the clock changes (the compile bundle's usesTime); a bundle without the
+// flag, such as a WGSL edit's, keeps them. The Parameters panel shows only
+// when it has a row to show: a slider, a colour, or the time controls.
+const timeControlRows = [
+    document.getElementById("time-slider-row"),
+    document.getElementById("anim-controls-row"),
+];
+const parametersPanel = document.getElementById("slider-panel");
+const parameterRows = document.getElementById("slider-panel-body");
+function showParameters(usesTime) {
+    for (const row of timeControlRows) row.style.display = usesTime ? "" : "none";
+    parametersPanel.style.display = usesTime || parameterRows.childElementCount > 0 ? "" : "none";
 }
 
 // Scrub time with the range input (active only while paused). Stays within
@@ -1762,37 +1889,194 @@ gridSpacingLabel.addEventListener("blur", () => {
 
 // ── Top Bar: Example Dropdown & Initial Load ──
 
-async function loadExample(name) {
+// The address names the open document (?file=mechanical/gears.gsl), so a reload or a copied link
+// opens it again. Opening another document adds a history entry ("push"), so Back and Forward
+// step between documents; the first one, and one Back or Forward returns to, replace the entry or
+// leave it alone. A dropped file's entry carries its source, since no server holds it.
+function showDocumentInAddress(name, how, source) {
+    if (how === "none") return;
+    const url = new URL(window.location.href);
+    const state = source === undefined ? { file: name } : { file: name, source };
+    const same = url.searchParams.get("file") === name && history.state?.source === state.source;
+    url.searchParams.set("file", name);
+    if (how === "push" && !same) {
+        history.pushState(state, "", url);
+    } else {
+        history.replaceState(state, "", url);
+    }
+}
+
+function showDocument(name, source, selectValue = name) {
+    currentExampleName = name;
+    exampleSelectEl.value = selectValue;
+    selectTab("GSL");
+    const code = (source || "").trim();
+    suppressDirty = true;
+    setContent(code);
+    suppressDirty = false;
+    gslSource = code;
+    currentGSL = code;
+    setDirty(false);
+    return compileGsl(code);
+}
+
+async function loadExample(name, address = "push") {
     if (!name) return;
     try {
         const data = await host.loadExample(name);
-        currentExampleName = data.name || name;
-        exampleSelectEl.value = currentExampleName;
-        selectTab("GSL");
-        const code = (data.source || "").trim();
-        suppressDirty = true;
-        setContent(code);
-        suppressDirty = false;
-        gslSource = code;
-        currentGSL = code;
-        setDirty(false);
-        await compileGsl(code);
+        const shown = data.name || name;
+        showDocumentInAddress(shown, address);
+        await showDocument(shown, data.source);
     } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         showNotification(true, `Failed to load ${name}: ${msg}`);
     }
 }
 
+// A .gsl file dropped anywhere on the page opens as the document, under its own name. A dropped
+// folder, or several files at once, also fills the dropdown: its .gsl files are listed above the
+// examples under the folder's name (parts/bracket.gsl), and the first opens. A page can't learn
+// which folder a single dropped file came from, so one file opens on its own. Nothing dropped is
+// saved: the address names it, but only this tab holds its source, so a reload opens the example
+// of that name, if there is one, or the default. Listening on the window before anything else
+// keeps the editor from pasting the file's text in and the browser from opening it as a page; a
+// mesh dropped on the view still goes to the mesh import.
+const droppedDocs = new Map();  // name -> File, from the last folder or files dropped
+const DROPPED = "drop:";        // their dropdown values, kept apart from the examples'
+
+const isGslName = (name) => /\.gsl$/i.test(name);
+const entryFile = (entry) => new Promise((resolve, reject) => entry.file(resolve, reject));
+
+// The .gsl files under a dropped folder, as [name, File]; like the examples, at most two folders
+// below it, and hidden entries skipped.
+async function folderDocuments(dir, prefix, depth, out) {
+    const reader = dir.createReader();
+    for (;;) {
+        const batch = await new Promise((resolve, reject) => reader.readEntries(resolve, reject));
+        if (batch.length === 0) return out;
+        for (const entry of batch) {
+            if (entry.name.startsWith(".")) continue;
+            const name = `${prefix}/${entry.name}`;
+            if (entry.isDirectory) {
+                if (depth < 2) await folderDocuments(entry, name, depth + 1, out);
+            } else if (isGslName(entry.name)) {
+                out.push([name, await entryFile(entry)]);
+            }
+        }
+    }
+}
+
+// The dropped documents' groups, at the top of the dropdown.
+function listDroppedDocs() {
+    for (const el of exampleSelectEl.querySelectorAll("[data-dropped]")) el.remove();
+    const groups = new Map();
+    for (const name of droppedDocs.keys()) {
+        const slash = name.lastIndexOf("/");
+        const folder = slash < 0 ? "" : name.slice(0, slash);
+        if (!groups.has(folder)) {
+            const group = document.createElement("optgroup");
+            group.label = folder ? `${folder} (dropped)` : "(dropped)";
+            group.dataset.dropped = "";
+            groups.set(folder, group);
+        }
+        const opt = document.createElement("option");
+        opt.value = DROPPED + name;
+        opt.textContent = name.slice(slash + 1);
+        groups.get(folder).appendChild(opt);
+    }
+    const first = exampleSelectEl.firstChild;
+    for (const folder of [...groups.keys()].sort()) {
+        exampleSelectEl.insertBefore(groups.get(folder), first);
+    }
+}
+
+async function openDroppedFile(name, file, address) {
+    try {
+        const source = await file.text();
+        showDocumentInAddress(name, address, source);
+        await showDocument(name, source, droppedDocs.has(name) ? DROPPED + name : name);
+    } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        showNotification(true, `Failed to open ${name}: ${msg}`);
+    }
+}
+
+window.addEventListener("dragover", (e) => {
+    if (e.dataTransfer && Array.from(e.dataTransfer.types).includes("Files")) e.preventDefault();
+}, true);
+
+window.addEventListener("drop", async (e) => {
+    if (!e.dataTransfer) return;
+    // The entries must be taken while the event runs; a browser without them gets the files.
+    const entries = Array.from(e.dataTransfer.items || [])
+        .map((item) => (item.kind === "file" && item.webkitGetAsEntry ? item.webkitGetAsEntry() : null))
+        .filter(Boolean);
+    const folders = entries.filter((entry) => entry.isDirectory);
+    const gslEntries = entries.filter((entry) => entry.isFile && isGslName(entry.name));
+    const gslFiles = entries.length > 0 ? [] : Array.from(e.dataTransfer.files).filter((f) => isGslName(f.name));
+    if (folders.length === 0 && gslEntries.length === 0 && gslFiles.length === 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    document.getElementById("canvas-container").classList.remove("cad-dragover");
+    try {
+        const docs = gslFiles.map((f) => [f.name, f]);
+        for (const entry of gslEntries) docs.push([entry.name, await entryFile(entry)]);
+        for (const folder of folders) await folderDocuments(folder, folder.name, 0, docs);
+        if (docs.length === 0) {
+            showNotification(true, "No .gsl files in what was dropped");
+            return;
+        }
+        docs.sort((a, b) => a[0].localeCompare(b[0]));
+        if (folders.length > 0 || docs.length > 1) {
+            droppedDocs.clear();
+            for (const [name, file] of docs) droppedDocs.set(name, file);
+            listDroppedDocs();
+        }
+        await openDroppedFile(docs[0][0], docs[0][1], "push");
+    } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        showNotification(true, `Failed to open the dropped files: ${msg}`);
+    }
+}, true);
+
+window.addEventListener("popstate", (e) => {
+    const name = e.state?.file || new URLSearchParams(window.location.search).get("file");
+    if (!name) return;
+    if (typeof e.state?.source === "string") {
+        showDocument(name, e.state.source, droppedDocs.has(name) ? DROPPED + name : name);
+    } else {
+        loadExample(name, "none");
+    }
+});
+
 async function refreshExampleList(selectedName = "") {
     try {
         const examples = await host.listExamples();
         exampleSelectEl.innerHTML = "";
+        // A document in a folder (material/brick.gsl) is listed under its folder's group by its
+        // own name; the documents outside any folder come first.
+        const groups = new Map();
         for (const ex of examples) {
+            const slash = ex.name.lastIndexOf("/");
+            const folder = slash < 0 ? "" : ex.name.slice(0, slash);
             const opt = document.createElement("option");
             opt.value = ex.name;
-            opt.textContent = ex.name;
-            exampleSelectEl.appendChild(opt);
+            opt.textContent = ex.name.slice(slash + 1);
+            if (!folder) {
+                exampleSelectEl.appendChild(opt);
+                continue;
+            }
+            if (!groups.has(folder)) {
+                const group = document.createElement("optgroup");
+                group.label = folder;
+                groups.set(folder, group);
+            }
+            groups.get(folder).appendChild(opt);
         }
+        for (const folder of [...groups.keys()].sort()) {
+            exampleSelectEl.appendChild(groups.get(folder));
+        }
+        listDroppedDocs();
         if (selectedName && examples.some((e) => e.name === selectedName)) {
             exampleSelectEl.value = selectedName;
         }
@@ -1805,7 +2089,10 @@ async function refreshExampleList(selectedName = "") {
 
 exampleSelectEl.addEventListener("change", () => {
     const selected = exampleSelectEl.value;
-    if (selected) {
+    if (selected.startsWith(DROPPED)) {
+        const name = selected.slice(DROPPED.length);
+        openDroppedFile(name, droppedDocs.get(name), "push");
+    } else if (selected) {
         loadExample(selected);
     }
 });
@@ -1816,7 +2103,29 @@ exampleSelectEl.addEventListener("change", () => {
         // `gsl viewer part.gsl` opens the page with ?file=part.gsl.
         const requested = new URLSearchParams(window.location.search).get("file");
         const defaultEx = examples.find((e) => e.name === requested)
-            || examples.find((e) => e.name === "gears.gsl") || examples[0];
-        await loadExample(defaultEx.name);
+            || examples.find((e) => e.name === "mechanical/gears.gsl") || examples[0];
+        await loadExample(defaultEx.name, "replace");
     }
 })();
+
+// ── The Host's Own Additions ──
+
+// A host may add to the page: a panel of its own, say, or an account menu. Its attach is called
+// once, here, with the page's panels up, and given what they are given: the document's source, a
+// way to replace it, and the compile path. It may also set the quick fixes an error in the editor
+// offers (setErrorActions). Anything else it needs is a module of the viewer, which it imports
+// as this file does. The two hosts here add nothing.
+host.attach({
+    getSource: getGslSourceForServer,
+    setSource: (next) => {
+        if (currentTab !== "GSL") selectTab("GSL");
+        suppressDirty = true;
+        setContent(next);
+        suppressDirty = false;
+        gslSource = next;
+        currentGSL = next;
+        markDirty();
+    },
+    compile: compileGsl,
+    setErrorActions: (actions) => { errorActions = actions; },
+});
