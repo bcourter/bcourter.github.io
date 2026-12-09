@@ -2,7 +2,6 @@
 title: Gradient Control Laboratories releases Omega Core
 layout: article
 tags: SDF UGF Differentiable AI/ML GCL
-published: false  # in review at /preview/omega-core/; remove this line (and delete preview/omega-core) at launch
 ---
 
 Today we're releasing Omega Core, [Gradient Control Laboratories'](https://www.gradientcontrol.com) reference implicit modeler. It already powers several applications, including OmegaAI, where an LLM writes geometry as code.
