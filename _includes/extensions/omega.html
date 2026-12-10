@@ -36,7 +36,7 @@
       box.appendChild(frame);
     }
 
-    // Analytics events, sent only when Google Analytics has consent (window.gtag exists then):
+    // Analytics events, sent unless the visitor denied analytics (window.gtag doesn't exist then):
     // demo_interact the first time a reader clicks, drags, zooms or types in this view (it loads
     // on scroll, so loading says nothing), and demo_code each time they press its code button.
     function track(name) {

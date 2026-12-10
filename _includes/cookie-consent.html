@@ -10,7 +10,7 @@
 <script>
     // The visitor's choice, 'granted' or 'denied', lives in localStorage: it doesn't expire,
     // and Safari doesn't cap it at 7 days the way it caps cookies set from script.
-    // Analytics (analytics-providers/google.html) loads only once it is 'granted'.
+    // What analytics does before a choice depends on the region: see analytics-providers/google.html.
     (function () {
         var key = 'cookie-consent';
         function getChoice() { try { return localStorage.getItem(key); } catch (e) { return null; } }
@@ -25,7 +25,7 @@
         function choose(value) {
             setChoice(value);
             notice.style.display = 'none';
-            if (value === 'granted' && window.loadAnalytics) window.loadAnalytics();
+            if (window.setAnalyticsConsent) window.setAnalyticsConsent(value);
         }
         document.getElementById('cookie-notice-accept').addEventListener('click', function () { choose('granted'); });
         document.getElementById('cookie-notice-deny').addEventListener('click', function () { choose('denied'); });

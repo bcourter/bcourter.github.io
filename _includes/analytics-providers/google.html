@@ -1,38 +1,57 @@
 {%- if site.analytics.google.tracking_id -%}
-	<!-- Global site tag (gtag.js) - Google Analytics, loaded only with consent (see cookie-consent.html) -->
+	<!-- Global site tag (gtag.js) - Google Analytics, with consent by region (see cookie-consent.html) -->
 	<script>
-		window.loadAnalytics = function () {
-			if (window.loadAnalytics.done) return;
-			window.loadAnalytics.done = true;
+		(function () {
+			var id = '{{ site.analytics.google.tracking_id }}';
+
+			// The visitor's stored choice: in localStorage, or in the cookie the old notice set.
+			var choice = null;
+			try { choice = localStorage.getItem('cookie-consent'); } catch (e) {}
+			if (!choice && /(?:^|;\s*)cookie-notice-dismissed=true/.test(document.cookie)) choice = 'granted';
+
+			function consent(value) {
+				return { analytics_storage: value, ad_storage: value, ad_user_data: value, ad_personalization: value };
+			}
+
+			// Called by the notice when the visitor chooses. Deny stops every hit for the rest of this page.
+			window.setAnalyticsConsent = function (value) {
+				if (value === 'granted') window.gtag('consent', 'update', consent('granted'));
+				else window['ga-disable-' + id] = true;
+			};
+
+			// Denied on an earlier visit: don't load Google's script at all.
+			if (choice === 'denied') return;
+
+			window.dataLayer = window.dataLayer || [];
+			window.gtag = function () { window.dataLayer.push(arguments); };
+
+			// Until Approve, no analytics cookies in the EEA, the UK or Switzerland, only cookieless
+			// pings. Google works out the region. Everywhere else, visits count unless denied.
+			if (choice !== 'granted') {
+				var waiting = consent('denied');
+				waiting.region = ['AT', 'BE', 'BG', 'HR', 'CY', 'CZ', 'DK', 'EE', 'FI', 'FR', 'DE', 'GR', 'HU',
+					'IE', 'IT', 'LV', 'LT', 'LU', 'MT', 'NL', 'PL', 'PT', 'RO', 'SK', 'SI', 'ES', 'SE',
+					'IS', 'LI', 'NO', 'GB', 'CH'];
+				window.gtag('consent', 'default', waiting);
+				window.gtag('consent', 'default', consent('granted'));
+			}
+
+			window.gtag('js', new Date());
+			window.gtag('config', id);
+			{% if site.analytics.google.anonymize_ip == true %}
+				window.gtag('config', id, { 'anonymize_ip': true });
+			{% endif %}
 
 			var tag = document.createElement('script');
 			tag.async = true;
-			tag.src = 'https://www.googletagmanager.com/gtag/js?id={{ site.analytics.google.tracking_id }}';
+			tag.src = 'https://www.googletagmanager.com/gtag/js?id=' + id;
 			document.head.appendChild(tag);
 
-			window.dataLayer = window.dataLayer || [];
-			function gtag(){dataLayer.push(arguments);}
-			window.gtag = gtag;
-			gtag('js', new Date());
-
-			gtag('config', '{{ site.analytics.google.tracking_id }}');
-			{% if site.analytics.google.anonymize_ip == true %}
-				gtag('config', '{{ site.analytics.google.tracking_id }}', { 'anonymize_ip': true });
-			{% endif %}
-		};
-
-		// github_click: a reader followed a link to GitHub. Sent only with consent, like everything here.
-		document.addEventListener('click', function (e) {
-			var link = e.target.closest && e.target.closest('a[href*="github.com"]');
-			if (link && window.gtag) window.gtag('event', 'github_click', { link_url: link.href });
-		}, true);
-
-		// Approved on an earlier visit: in localStorage, or in the cookie the old notice set.
-		try {
-			if (localStorage.getItem('cookie-consent') === 'granted' ||
-					(!localStorage.getItem('cookie-consent') && /(?:^|;\s*)cookie-notice-dismissed=true/.test(document.cookie))) {
-				window.loadAnalytics();
-			}
-		} catch (e) {}
+			// github_click: a reader followed a link to GitHub.
+			document.addEventListener('click', function (e) {
+				var link = e.target.closest && e.target.closest('a[href*="github.com"]');
+				if (link) window.gtag('event', 'github_click', { link_url: link.href });
+			}, true);
+		})();
 	</script>
 {%- endif -%}
